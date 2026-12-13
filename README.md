@@ -257,8 +257,13 @@ uv run rag10k eval retrieval --split test
 uv run rag10k eval answers --split test
 uv run rag10k facts-db                   # table DuckDB des faits XBRL
 uv run rag10k eval answers --split test --systems agent --name agent_test
+uv run rag10k train-router               # le classifieur évalué ci-dessous
 uv run rag10k eval router                # sans LLM
 ```
+
+`eval build` et `facts-db` lisent les dates de dépôt dans les chunks
+versionnés et s'arrêtent avec une erreur, sans rien réécrire, s'ils ne
+trouvent aucun 10-K ou aucun fait XBRL.
 
 ## API
 

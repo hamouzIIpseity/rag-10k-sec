@@ -2,8 +2,8 @@
 
 Chaque 10-K est déposé avec ses chiffres balisés en XBRL. L'API
 `companyfacts` renvoie, pour une entreprise, tous les faits de tous ses
-dépôts. On ne garde que ceux du 10-K indexé (même date de dépôt que le
-fichier de `data/raw_pdfs`), donc exactement les chiffres imprimés dans le
+dépôts. On ne garde que ceux du 10-K indexé (date de dépôt lue dans le
+`source_file` des chunks), donc exactement les chiffres imprimés dans le
 document que le RAG interroge, années de comparaison comprises.
 
 Doc : https://www.sec.gov/edgar/sec-api-documentation
@@ -141,6 +141,8 @@ def build_facts_db(settings: Settings | None = None) -> Path:
         data = json.loads(fetch_companyfacts(ticker, settings).read_text(encoding="utf-8"))
         rows += facts_rows(ticker, data, filed)
     path = facts_db_path(settings)
+    if not rows:
+        raise RuntimeError(f"Aucun fait XBRL trouvé : {path} n'est pas réécrit.")
     path.unlink(missing_ok=True)
     con = duckdb.connect(str(path))
     con.execute(

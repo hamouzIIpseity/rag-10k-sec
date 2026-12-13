@@ -219,12 +219,37 @@ def period_phrase(fact: Fact, ticker: str, rng: random.Random) -> str:
     return rng.choice(options)
 
 
+def _filing_from_name(name: str) -> tuple[str, str] | None:
+    """`AAPL_10K_2025-10-31.htm` -> ("AAPL", "2025-10-31")."""
+    parts = Path(name).stem.split("_")
+    if len(parts) != 3 or parts[1] != "10K":
+        return None
+    return parts[0], parts[2]
+
+
 def filed_dates(settings: Settings) -> dict[str, str]:
-    """Ticker -> date de dépôt du 10-K indexé, lue dans le nom du fichier."""
+    """Ticker -> date de dépôt du 10-K indexé.
+
+    Lue dans le `source_file` des chunks versionnés (le document réellement
+    indexé), sinon dans les noms de fichiers de `data/raw_pdfs`. Lève une
+    erreur si aucune n'est trouvée : les commandes qui en dépendent
+    écraseraient sinon les données versionnées avec un résultat vide.
+    """
+    names = []
+    if settings.chunks_path.exists():
+        names = sorted({c["source_file"] for c in load_chunks(settings.chunks_path)})
+    if not names:
+        names = sorted(p.name for p in settings.raw_dir.glob("*_10K_*"))
     out = {}
-    for path in sorted(settings.raw_dir.glob("*_10K_*")):
-        ticker, _, filed = path.stem.split("_")
-        out[ticker] = filed
+    for name in names:
+        parsed = _filing_from_name(name)
+        if parsed and parsed[1] > out.get(parsed[0], ""):
+            out[parsed[0]] = parsed[1]
+    if not out:
+        raise FileNotFoundError(
+            f"Aucun 10-K trouvé (ni dans {settings.chunks_path}, ni dans {settings.raw_dir}) : "
+            "rien n'est réécrit."
+        )
     return out
 
 
@@ -417,6 +442,8 @@ def build(settings: Settings | None = None) -> dict:
     chunks = load_chunks(settings.chunks_path)
     rng = random.Random(SEED)
     numeric, dropped = numeric_questions(chunks, settings, rng)
+    if not numeric:
+        raise RuntimeError(f"Aucune question chiffrée : {QUESTIONS_PATH} n'est pas réécrit.")
     text = text_questions(chunks)
     items = numeric + text
     assign_splits(items)

@@ -121,3 +121,32 @@ def test_table_percentages_and_vague_refusals_are_not_answers():
     grade = grade_numeric(answer, 215_938e6, "USD")
     assert grade.status == "unanswered"
     assert grade.predicted is None
+
+
+def test_filed_dates_come_from_chunks_without_raw_files(isolated_settings):
+    import json
+
+    from rag10k.evaluation.dataset import filed_dates
+
+    path = isolated_settings.chunks_path
+    path.parent.mkdir(parents=True)
+    rows = [
+        {"chunk_id": "a", "source_file": "AAPL_10K_2025-10-31.htm", "content": "x"},
+        {"chunk_id": "b", "source_file": "MSFT_10K_2025-07-30.htm", "content": "y"},
+        {"chunk_id": "c", "source_file": "notes.txt", "content": "z"},
+    ]
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    assert filed_dates(isolated_settings) == {"AAPL": "2025-10-31", "MSFT": "2025-07-30"}
+
+
+def test_facts_db_refuses_to_overwrite_with_nothing(isolated_settings):
+    import pytest
+
+    from rag10k.ingestion.xbrl import build_facts_db, facts_db_path
+
+    db = facts_db_path(isolated_settings)
+    db.parent.mkdir(parents=True)
+    db.write_bytes(b"committed")
+    with pytest.raises(FileNotFoundError):
+        build_facts_db(isolated_settings)
+    assert db.read_bytes() == b"committed"
