@@ -5,15 +5,15 @@ de la table `facts` (chiffres XBRL du 10-K indexé, voir
 `ingestion/xbrl.build_facts_db`) et on lui demande un JSON :
 `{"tool": "sql", "query": "SELECT ..."}` ou `{"tool": "rag"}`.
 
-La requête est validée (un seul SELECT sur `facts`, aucun mot-clé
-d'écriture), limitée à 20 lignes et exécutée sur une connexion DuckDB en
-lecture seule, sans accès aux fichiers. Les lignes reviennent à Llama 3, qui
+La requête est validée par le parseur de DuckDB (un seul SELECT sur `facts`
+ou ses CTE, aucune fonction de table), limitée à 20 lignes et exécutée sur
+une connexion DuckDB en lecture seule, sans accès aux fichiers, avec une
+limite de mémoire. Les lignes reviennent à Llama 3, qui
 rédige la réponse. Si le JSON est illisible, si la requête est refusée,
 échoue ou ne renvoie rien, on retombe sur le RAG.
 """
 
 import json
-import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -80,37 +80,67 @@ returned by a SQL query on the XBRL facts of the filing. Answer in one or two se
 Copy the amounts exactly as written in the `amount` column. If the rows do not answer the \
 question, say so."""
 
-_FORBIDDEN = re.compile(
-    r"\b(insert|update|delete|drop|create|alter|attach|detach|copy|export|import|pragma|"
-    r"install|load|call|set|reset|checkpoint|vacuum|grant|truncate|replace|merge|"
-    r"read_csv\w*|read_parquet|read_json\w*|read_text|read_blob|glob)\b",
-    re.IGNORECASE,
-)
-_TABLES = re.compile(r"\b(?:from|join)\s+([\w.\"]+)", re.IGNORECASE)
-
 
 class UnsafeQuery(ValueError):
     pass
 
 
+def _parse_sql(query: str) -> list[dict]:
+    """Arbre syntaxique DuckDB (`json_serialize_sql`) ; seuls les SELECT s'y sérialisent."""
+    import duckdb
+
+    con = duckdb.connect()
+    try:
+        raw = con.execute("SELECT json_serialize_sql(?)", [query]).fetchone()[0]
+    finally:
+        con.close()
+    tree = json.loads(raw)
+    if tree.get("error"):
+        raise UnsafeQuery(f"requête refusée : {tree.get('error_message', 'SELECT uniquement')}")
+    return tree["statements"]
+
+
+def _walk(node):
+    if isinstance(node, dict):
+        yield node
+        for v in node.values():
+            yield from _walk(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from _walk(v)
+
+
 def validate_sql(query: str) -> str:
-    """Renvoie la requête, limitée à MAX_ROWS lignes, ou lève UnsafeQuery."""
+    """Renvoie la requête, limitée à MAX_ROWS lignes, ou lève UnsafeQuery.
+
+    Un seul SELECT, dont les tables sont `facts` ou ses CTE ; aucune fonction
+    de table (`range`, `read_csv`, `duckdb_settings()`...).
+    """
     q = query.strip().rstrip(";").strip()
     if not q:
         raise UnsafeQuery("requête vide")
-    if ";" in q:
-        raise UnsafeQuery("une seule instruction")
-    if not re.match(r"(?is)^(select|with)\b", q):
-        raise UnsafeQuery("SELECT uniquement")
-    if "--" in q or "/*" in q:
+    if "--" in q or "/*" in q:  # un commentaire avalerait la LIMIT ajoutée
         raise UnsafeQuery("pas de commentaires")
-    bad = _FORBIDDEN.search(q)
-    if bad:
-        raise UnsafeQuery(f"mot-clé interdit : {bad.group(0)}")
-    ctes = {m.lower() for m in re.findall(r"(?i)\b(\w+)\s+as\s*\(", q)}
-    tables = {t.strip('"').lower() for t in _TABLES.findall(q)}
+    statements = _parse_sql(q)
+    if len(statements) != 1:
+        raise UnsafeQuery("une seule instruction")
+    nodes = list(_walk(statements[0]))
+    ctes = {
+        entry["key"].lower()
+        for n in nodes
+        if isinstance(n.get("cte_map"), dict)
+        for entry in n["cte_map"].get("map", [])
+    }
+    tables = set()
+    for n in nodes:
+        if n.get("type") == "TABLE_FUNCTION":
+            raise UnsafeQuery("fonction de table interdite")
+        if n.get("type") == "BASE_TABLE":
+            if n.get("schema_name") or n.get("catalog_name"):
+                raise UnsafeQuery(f"table qualifiée interdite : {n['table_name']}")
+            tables.add(n["table_name"].lower())
     unknown = tables - {"facts"} - ctes
-    if unknown or not tables:
+    if unknown or "facts" not in tables:
         raise UnsafeQuery(f"table inconnue : {', '.join(sorted(unknown)) or 'aucune'}")
     return f"SELECT * FROM ({q}) AS _q LIMIT {MAX_ROWS}"
 
@@ -199,7 +229,9 @@ class Agent:
             if not path.exists():
                 raise FileNotFoundError(f"{path} absent : lancer `uv run rag10k facts-db`")
             self._con = duckdb.connect(
-                str(path), read_only=True, config={"enable_external_access": False}
+                str(path),
+                read_only=True,
+                config={"enable_external_access": False, "memory_limit": "256MB"},
             )
         return self._con
 
