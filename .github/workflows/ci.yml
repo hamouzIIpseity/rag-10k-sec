@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Qdrant vide : le garde-fou indexe lui-même les chunks versionnés.
+    services:
+      qdrant:
+        image: qdrant/qdrant:v1.20.1
+        ports:
+          - 6333:6333
+    env:
+      QDRANT_URL: http://localhost:6333
+      OLLAMA_HOST: http://127.0.0.1:9  # aucun LLM joignable : tout vient de eval/cache/
+      OPENAI_API_KEY: ""
+      HF_HUB_DISABLE_PROGRESS_BARS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv python install 3.12
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest
+      - name: Cache des modèles Hugging Face (bge-small, bge-reranker-base)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-${{ hashFiles('src/rag10k/config.py') }}
+      - name: Garde-fou d'évaluation (hit@5 >= 0,70 ; tableaux recalculés depuis les caches)
+        run: uv run rag10k eval gate

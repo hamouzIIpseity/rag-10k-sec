@@ -136,6 +136,13 @@ def _eval_router(args) -> None:
     print(f"-> {write_results(run_router_eval())}")
 
 
+def _eval_gate(args) -> None:
+    from rag10k.evaluation.gate import MIN_HIT_AT_5, run_gate
+
+    ok = run_gate(MIN_HIT_AT_5 if args.min_hit5 is None else args.min_hit5)
+    sys.exit(0 if ok else 1)
+
+
 def _eval_ragas(args) -> None:
     from rag10k.evaluation.ragas_eval import main
 
@@ -221,6 +228,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     e = eval_sub.add_parser("router", help="routeur sur 40 questions réalistes, sans LLM")
     e.set_defaults(func=_eval_router)
+    e = eval_sub.add_parser("gate", help="garde-fou CI : seuil de retrieval, tableaux recalculés")
+    e.add_argument("--min-hit5", type=float, help="seuil de hit@5 sur test (défaut 0,70)")
+    e.set_defaults(func=_eval_gate)
     e = eval_sub.add_parser("ragas", help="ancienne évaluation Ragas (juge Llama 3, peu fiable)")
     e.set_defaults(func=_eval_ragas)
 
