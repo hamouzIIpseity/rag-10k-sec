@@ -39,6 +39,8 @@ class Settings:
     # --- Modèles ---
     embedding_model: str
     embedding_dim: int
+    embedding_query_prefix: str
+    embedding_passage_prefix: str
     reranker_model: str
     ollama_host: str
     ollama_model: str
@@ -99,6 +101,8 @@ def load_settings() -> Settings:
         qdrant_collection=_env("QDRANT_COLLECTION", "sec_filings"),
         embedding_model=_env("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5"),
         embedding_dim=_env_int("EMBEDDING_DIM", 384),
+        embedding_query_prefix=os.environ.get("EMBEDDING_QUERY_PREFIX", "query: "),
+        embedding_passage_prefix=os.environ.get("EMBEDDING_PASSAGE_PREFIX", "passage: "),
         reranker_model=_env("RERANKER_MODEL", "BAAI/bge-reranker-base"),
         ollama_host=_env("OLLAMA_HOST", "http://localhost:11434"),
         ollama_model=_env("OLLAMA_MODEL", "llama3"),

@@ -19,9 +19,10 @@ def point_id(chunk_id: str) -> str:
     return str(uuid.uuid5(_POINT_NAMESPACE, chunk_id))
 
 
-def passage_text(chunk: dict) -> str:
-    # Préfixe "passage: " pour les documents, "query: " pour les questions.
-    return f"passage: {chunk['content']}"
+def passage_text(chunk: dict, settings: Settings) -> str:
+    # Préfixe des documents (EMBEDDING_PASSAGE_PREFIX) ; celui des questions est
+    # EMBEDDING_QUERY_PREFIX, ajouté au moment de la recherche.
+    return settings.embedding_passage_prefix + chunk["content"]
 
 
 def ensure_collection(client, settings: Settings, recreate: bool = False) -> None:
@@ -46,7 +47,7 @@ def upsert_chunks(chunks: list[dict], embedding_model, client, settings: Setting
     for start in range(0, len(chunks), BATCH_SIZE):
         batch = chunks[start : start + BATCH_SIZE]
         vectors = embedding_model.encode(
-            [passage_text(c) for c in batch], normalize_embeddings=True
+            [passage_text(c, settings) for c in batch], normalize_embeddings=True
         )
         points = [
             PointStruct(id=point_id(c["chunk_id"]), vector=v.tolist(), payload=c)

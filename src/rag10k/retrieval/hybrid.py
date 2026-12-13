@@ -12,6 +12,7 @@ entreprise, avec un nombre minimal de chunks garanti pour chacune.
 """
 
 import re
+from dataclasses import dataclass
 
 from rag10k.companies import CompanyAliases
 from rag10k.config import Settings, get_settings
@@ -39,6 +40,24 @@ Question : {question}
 Mots-clés :"""
 
 
+@dataclass(frozen=True)
+class RetrievalConfig:
+    """Les étages du retrieval, activables un par un (sert à l'ablation)."""
+
+    dense: bool = True
+    bm25: bool = True
+    company_filter: bool = True
+    rerank: bool = True
+    rewrite: bool = True
+
+
+def parse_rewrite(raw: str, query: str) -> str:
+    """Sortie du LLM -> mots-clés (on retire les guillemets et "Mots-clés :")."""
+    rewritten = raw.strip().strip('"')
+    rewritten = re.sub(r"^mots-clés\s*:\s*", "", rewritten, flags=re.IGNORECASE)
+    return rewritten or query
+
+
 class HybridRetriever:
     def __init__(self, settings: Settings | None = None):
         from qdrant_client import QdrantClient
@@ -53,6 +72,8 @@ class HybridRetriever:
         print("Chargement des chunks et construction de l'index BM25...")
         self.bm25 = BM25Index(load_chunks(self.settings.chunks_path))
         self.companies = CompanyAliases(self.settings.aliases_path)
+        self.rewrite_prompt = REWRITE_PROMPT
+        self.parse_rewrite = parse_rewrite
         self.last_rewritten_query: str | None = None
 
     @property
@@ -66,7 +87,9 @@ class HybridRetriever:
     def dense_search(self, query: str, top_k: int, ticker: str | None = None) -> list[str]:
         from qdrant_client.models import FieldCondition, Filter, MatchValue
 
-        vector = self.embedding_model.encode(f"query: {query}", normalize_embeddings=True)
+        vector = self.embedding_model.encode(
+            self.settings.embedding_query_prefix + query, normalize_embeddings=True
+        )
         query_filter = None
         if ticker:
             query_filter = Filter(
@@ -95,32 +118,48 @@ class HybridRetriever:
         """Reformulation en mots-clés par le LLM local. En cas d'échec, la
         question d'origine est gardée : le retrieval ne doit pas planter."""
         try:
-            rewritten = ollama_chat(
-                [{"role": "user", "content": REWRITE_PROMPT.format(question=query)}],
-                options={"temperature": 0},
-                settings=self.settings,
-            )
+            return self.llm_rewrite(query)
         except Exception:
             return query
-        rewritten = rewritten.strip().strip('"')
-        rewritten = re.sub(r"^mots-clés\s*:\s*", "", rewritten, flags=re.IGNORECASE)
-        return rewritten or query
+
+    def llm_rewrite(self, query: str) -> str:
+        """L'appel au LLM lui-même ; lève une exception si Ollama ne répond pas."""
+        return self.parse_rewrite(self.llm_rewrite_raw(query), query)
+
+    def llm_rewrite_raw(self, query: str) -> str:
+        return ollama_chat(
+            [{"role": "user", "content": self.rewrite_prompt.format(question=query)}],
+            options={"temperature": 0},
+            settings=self.settings,
+        )
 
     def search(self, query: str, top_k: int | None = None, rewrite: bool = True) -> list[dict]:
         top_k = top_k or self.settings.top_k
         self.last_rewritten_query = None
+        config = RetrievalConfig(rewrite=rewrite)
         tickers = self.companies.mentioned(query)
         if len(tickers) >= 2:
             per_company = max(2, top_k // len(tickers))
             results = []
             for ticker in sorted(tickers):
-                results += self._search_one(query, ticker, per_company, rewrite)
+                results += self._top(self.rank(query, config, ticker), per_company)
             return results
-        return self._search_one(query, next(iter(tickers), None), top_k, rewrite)
+        return self._top(self.rank(query, config, next(iter(tickers), None)), top_k)
 
-    def _search_one(self, query: str, ticker: str | None, top_k: int, rewrite: bool) -> list[dict]:
+    def _top(self, ranked: list[tuple[str, float | None]], top_k: int) -> list[dict]:
+        by_id = self.bm25.by_id
+        return [{**by_id[cid], "rerank_score": score} for cid, score in ranked[:top_k]]
+
+    def rank(
+        self, query: str, config: RetrievalConfig, ticker: str | None = None
+    ) -> list[tuple[str, float | None]]:
+        """Tous les candidats, classés : [(chunk_id, score du reranker ou None)].
+
+        `ticker` n'est utilisé que si `config.company_filter` est vrai.
+        """
+        ticker = ticker if config.company_filter else None
         queries = [query]
-        if rewrite:
+        if config.rewrite:
             rewritten = self.rewrite_query(query)
             if rewritten.lower() != query.lower():
                 queries.append(rewritten)
@@ -128,7 +167,11 @@ class HybridRetriever:
 
         ranked_lists = []
         for q in queries:
-            ranked_lists.append(self.dense_search(q, self.settings.dense_top_k, ticker))
-            ranked_lists.append(self.bm25.search(q, self.settings.bm25_top_k, ticker))
+            if config.dense:
+                ranked_lists.append(self.dense_search(q, self.settings.dense_top_k, ticker))
+            if config.bm25:
+                ranked_lists.append(self.bm25.search(q, self.settings.bm25_top_k, ticker))
         fused = reciprocal_rank_fusion(ranked_lists, k=self.settings.rrf_k)
-        return self.rerank(query, fused, top_k)
+        if not config.rerank:
+            return [(cid, None) for cid in fused if cid in self.bm25.by_id]
+        return [(c["chunk_id"], c["rerank_score"]) for c in self.rerank(query, fused, len(fused))]

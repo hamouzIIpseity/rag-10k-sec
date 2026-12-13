@@ -26,6 +26,10 @@ def build_context_block(chunks: list[dict]) -> str:
     )
 
 
+def build_user_prompt(question: str, chunks: list[dict]) -> str:
+    return f"Contexte :\n{build_context_block(chunks)}\n\nQuestion : {question}"
+
+
 class RAGPipeline:
     def __init__(self, settings: Settings | None = None, retriever=None):
         self.settings = settings or get_settings()
@@ -43,7 +47,7 @@ class RAGPipeline:
         rewrite: bool = True,
     ) -> dict:
         chunks = self.retriever.search(question, top_k=top_k, rewrite=rewrite)
-        user_prompt = f"Contexte :\n{build_context_block(chunks)}\n\nQuestion : {question}"
+        user_prompt = build_user_prompt(question, chunks)
 
         routing = route_question(question, force_local=force_local)
         if routing.is_cloud:
