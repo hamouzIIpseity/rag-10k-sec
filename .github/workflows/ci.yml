@@ -25,14 +25,17 @@ jobs:
         with:
           enable-cache: true
       - run: uv python install 3.12
-      - run: uv sync --locked
-      - run: uv run ruff check .
-      - run: uv run ruff format --check .
-      - run: uv run pytest
+      - name: Dépendances du lockfile, torch en version CPU
+        run: .github/scripts/install-cpu.sh
+      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync ruff format --check .
+      - run: uv run --no-sync pytest
       - name: Cache des modèles Hugging Face (bge-small, bge-reranker-base)
         uses: actions/cache@v4
         with:
           path: ~/.cache/huggingface
           key: hf-${{ hashFiles('src/rag10k/config.py') }}
-      - name: Garde-fou d'évaluation (hit@5 >= 0,70 ; tableaux recalculés depuis les caches)
-        run: uv run rag10k eval gate
+      - name: Attente de Qdrant
+        run: curl -fsS --retry 30 --retry-delay 2 --retry-all-errors "$QDRANT_URL/readyz"
+      - name: Garde-fou d'évaluation (hit@5 >= 0,70 ; réponses publiées regradées depuis les caches)
+        run: uv run --no-sync rag10k eval gate
