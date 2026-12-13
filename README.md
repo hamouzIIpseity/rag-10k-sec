@@ -61,8 +61,9 @@ Les termes techniques sont expliqués dans le [glossaire](docs/GLOSSAIRE.md).
 Prérequis : [uv](https://docs.astral.sh/uv/getting-started/installation/),
 [Docker](https://docs.docker.com/get-docker/) et
 [Ollama](https://ollama.com/download) avec le modèle Llama 3
-(`ollama pull llama3`). Les données (environ 30 Mo) ne sont pas dans le dépôt :
-`download` les récupère.
+(`ollama pull llama3`). Les 10-K bruts (environ 30 Mo) ne sont pas dans le
+dépôt : `download` les récupère. Les chunks dédupliqués et la base des faits
+XBRL sont versionnés, pour l'intégration continue.
 
 **Linux / macOS**
 
@@ -259,6 +260,41 @@ uv run rag10k eval answers --split test --systems agent --name agent_test
 uv run rag10k eval router                # sans LLM
 ```
 
+## API
+
+`uv run rag10k api` lance un service FastAPI sur http://localhost:8000
+(documentation interactive sur `/docs`). `GET /health` vérifie qu'il répond ;
+`POST /ask` renvoie la réponse, les sources, la décision du routeur et le coût
+estimé. Options : `agent` (SQL sur les faits XBRL, RAG en repli) et
+`local_only` (jamais de modèle cloud).
+
+```bash
+curl -s localhost:8000/ask -H 'content-type: application/json' \
+  -d '{"question": "What was Apple'"'"'s net income in fiscal 2024?", "agent": true}'
+```
+
+## Intégration continue
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) lance, à chaque push :
+ruff, les tests, puis `uv run rag10k eval gate`. Ce garde-fou n'appelle aucun
+LLM et n'a besoin d'aucun secret :
+
+- il indexe les chunks versionnés dans un Qdrant vide et mesure le retrieval
+  du pipeline corrigé sur le split test, avec les reformulations en cache.
+  **Seuil : hit@5 ≥ 0,70.** La valeur actuelle est 0,735 (36 questions sur
+  49) : le seuil tolère une question perdue, pas deux ;
+- il recalcule les tableaux de réponses et de l'agent depuis les caches de
+  Llama 3 (`eval/cache/`) et échoue s'ils diffèrent des résultats publiés.
+  Si un changement de retrieval modifie le contexte envoyé au LLM, la réponse
+  n'est plus en cache : le job échoue, et il faut relancer l'évaluation avec
+  Ollama avant de publier de nouveaux chiffres.
+
+Durée mesurée en local, CPU seul : 12 min sur 24 cœurs avec un Qdrant vide
+(dont environ 3 min d'indexation). Presque tout le temps va au reranker
+(environ 10 s par question sur 4 cœurs). Sur un runner GitHub à 4 cœurs, il
+faut compter environ 30 min : c'est une estimation, ce workflow n'a encore
+jamais tourné sur GitHub.
+
 ## Limites connues
 
 - La recherche dense classe mal les tableaux de chiffres. BM25 et les
@@ -283,6 +319,7 @@ Le détail de chaque limite, et comment elle a été trouvée, est dans le
 .
 ├── src/rag10k/
 │   ├── cli.py              # commande `rag10k`
+│   ├── api.py              # API FastAPI (`rag10k api`)
 │   ├── config.py           # tous les réglages (lus depuis .env)
 │   ├── companies.py        # détection des entreprises citées
 │   ├── store.py            # lecture/écriture des chunks, sans doublons
@@ -295,7 +332,7 @@ Le détail de chaque limite, et comment elle a été trouvée, est dans le
 │   └── app/                # interface Streamlit
 ├── eval/                   # questions, cache des appels LLM, résultats
 ├── tests/                  # tests pytest (sans réseau, Ollama ni Qdrant)
-├── data/                   # données (ignorées par git, sauf alias et questions du routeur)
+├── data/                   # données (ignorées par git, sauf chunks, faits XBRL, alias, routeur)
 ├── docs/
 │   ├── JOURNAL.md          # les itérations : bugs, hypothèses, corrections
 │   └── GLOSSAIRE.md        # chaque terme technique expliqué
