@@ -37,11 +37,25 @@ def save_chunks(path: Path, chunks: Iterable[dict]) -> int:
     return len(unique)
 
 
+def ten_k_ticker(source_file: str) -> str | None:
+    """`AAPL_10K_2025-10-31.htm` -> "AAPL" ; None pour un autre document."""
+    parts = Path(source_file).stem.split("_")
+    return parts[0] if len(parts) == 3 and parts[1] == "10K" else None
+
+
 def replace_document(path: Path, source_file: str, new_chunks: list[dict]) -> int:
     """Remplace tous les chunks d'un document source par `new_chunks`.
 
-    Relancer le chunking d'un document ne crée donc jamais de doublons.
+    Relancer le chunking d'un document ne crée donc jamais de doublons. Un
+    10-K remplace aussi le 10-K précédent de la même entreprise : un seul
+    10-K par entreprise dans l'index.
     """
+    ticker = ten_k_ticker(source_file)
     existing = load_chunks(path) if path.exists() else []
-    kept = [c for c in existing if c["source_file"] != source_file]
+    kept = [
+        c
+        for c in existing
+        if c["source_file"] != source_file
+        and (ticker is None or ten_k_ticker(c["source_file"]) != ticker)
+    ]
     return save_chunks(path, [*kept, *new_chunks])

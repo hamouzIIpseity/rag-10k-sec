@@ -37,3 +37,11 @@ def test_replace_document_drops_chunks_no_longer_produced(tmp_path):
     save_chunks(path, [_c("a1"), _c("a2"), _c("a3")])
     replace_document(path, "A.htm", [_c("a1")])
     assert [c["chunk_id"] for c in load_chunks(path)] == ["a1"]
+
+
+def test_new_10k_replaces_the_previous_10k_of_the_same_company(tmp_path):
+    path = tmp_path / "all_chunks.jsonl"
+    old, other = "AAPL_10K_2024-11-01.htm", "MSFT_10K_2025-07-30.htm"
+    save_chunks(path, [_c("old", old), _c("msft", other), _c("note", "AAPL_notes.htm")])
+    replace_document(path, "AAPL_10K_2025-10-31.htm", [_c("new", "AAPL_10K_2025-10-31.htm")])
+    assert sorted(c["chunk_id"] for c in load_chunks(path)) == ["msft", "new", "note"]

@@ -61,9 +61,9 @@ Les termes techniques sont expliqués dans le [glossaire](docs/GLOSSAIRE.md).
 Prérequis : [uv](https://docs.astral.sh/uv/getting-started/installation/),
 [Docker](https://docs.docker.com/get-docker/) et
 [Ollama](https://ollama.com/download) avec le modèle Llama 3
-(`ollama pull llama3`). Les 10-K bruts (environ 30 Mo) ne sont pas dans le
-dépôt : `download` les récupère. Les chunks dédupliqués et la base des faits
-XBRL sont versionnés, pour l'intégration continue.
+(`ollama pull llama3`). Les chunks dédupliqués (`data/chunks/all_chunks.jsonl`)
+et la base des faits XBRL (`data/facts.duckdb`) sont versionnés : pas besoin
+de télécharger les 10-K pour commencer.
 
 **Linux / macOS**
 
@@ -71,17 +71,13 @@ XBRL sont versionnés, pour l'intégration continue.
 git clone https://github.com/hamouzIIpseity/Enterprise-Retrieval-Augmented-Generation-RAG-Search-Engine-AI-Agent.git llm-router-rag
 cd llm-router-rag
 uv sync
-cp .env.example .env              # puis renseigner SEC_USER_AGENT dans .env
 docker compose up -d              # Qdrant sur http://localhost:6333
-uv run rag10k download            # 10-K depuis SEC EDGAR
-uv run rag10k parse
-uv run rag10k chunk               # long : un appel à Llama 3 par tableau (--no-captions pour sauter)
-uv run rag10k index
+uv run rag10k index               # embeddings des chunks versionnés
 uv run rag10k train-router
 uv run rag10k ask "What was Apple's total net sales in fiscal 2025?"
-uv run rag10k facts-db            # chiffres XBRL dans DuckDB, pour l'agent
 uv run rag10k ask --agent "What was Apple's net income in fiscal 2024?"
 uv run rag10k app                 # interface sur http://localhost:8501
+uv run rag10k api                 # ou l'API sur http://localhost:8000/docs
 ```
 
 **Windows (PowerShell)**
@@ -90,18 +86,33 @@ uv run rag10k app                 # interface sur http://localhost:8501
 git clone https://github.com/hamouzIIpseity/Enterprise-Retrieval-Augmented-Generation-RAG-Search-Engine-AI-Agent.git llm-router-rag
 cd llm-router-rag
 uv sync
-Copy-Item .env.example .env       # puis renseigner SEC_USER_AGENT dans .env
 docker compose up -d
-uv run rag10k download
-uv run rag10k parse
-uv run rag10k chunk
 uv run rag10k index
 uv run rag10k train-router
 uv run rag10k ask "What was Apple's total net sales in fiscal 2025?"
-uv run rag10k facts-db
 uv run rag10k ask --agent "What was Apple's net income in fiscal 2024?"
 uv run rag10k app
+uv run rag10k api
 ```
+
+### Reconstruire depuis la SEC
+
+Pour repartir des 10-K bruts (environ 30 Mo, non versionnés) ou passer à un
+10-K plus récent. **Attention :** rechunker change des identifiants de
+chunks, or `eval/text_questions.jsonl` et `eval/questions.jsonl` désignent
+leurs chunks or par identifiant. Les chiffres publiés de l'évaluation ne
+valent que pour les chunks versionnés.
+
+```bash
+cp .env.example .env              # puis renseigner SEC_USER_AGENT (Copy-Item sous PowerShell)
+uv run rag10k download            # dernier 10-K de chaque entreprise
+uv run rag10k parse
+uv run rag10k chunk               # long : un appel à Llama 3 par tableau (--no-captions pour sauter)
+uv run rag10k index
+uv run rag10k facts-db            # faits XBRL du 10-K chunké, dans DuckDB
+```
+
+Un nouveau 10-K remplace dans les chunks le précédent de la même entreprise.
 
 Chaque commande saute le travail déjà fait : on peut la relancer sans
 risque. `uv run rag10k --help` liste toutes les commandes et leurs options
