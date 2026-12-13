@@ -103,7 +103,7 @@ with st.sidebar:
             col_model, col_cost = st.columns(2)
             col_model.metric("Modèle", "☁️ Cloud" if r["is_cloud"] else "💻 Local")
             col_cost.metric("Coût estimé", f"${r['estimated_cost_usd']:.5f}")
-            method = "🤖 ML" if r.get("method") == "ml" else "📏 Heuristique"
+            method = "🤖 ML" if str(r.get("method", "")).startswith("ml") else "📏 Heuristique"
             st.caption(f"**{r['model_name']}** · complexité : *{r['complexity']}* · {method}")
             st.caption(f"💡 {r['reasoning']}")
         else:

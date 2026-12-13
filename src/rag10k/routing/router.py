@@ -1,7 +1,8 @@
 """Routeur de LLM : modèle local (gratuit) ou cloud (payant) selon la difficulté.
 
 Méthode principale : le classifieur TF-IDF + régression logistique entraîné par
-`rag10k train-router`. S'il n'existe pas ou ne se charge pas, une heuristique
+`rag10k train-router`, avec l'heuristique en renfort (une question est
+complexe si l'un des deux le dit). S'il n'existe pas ou ne se charge pas, une heuristique
 par mots-clés prend le relais. `route_question()` a la même sortie dans les
 deux cas.
 """
@@ -46,7 +47,7 @@ class RoutingDecision:
     is_cloud: bool
     model_name: str
     reasoning: str
-    method: str  # "ml" ou "heuristic"
+    method: str  # une des POLICIES
 
 
 @lru_cache(maxsize=4)
@@ -74,15 +75,36 @@ def heuristic_complexity(question: str, companies: CompanyAliases | None = None)
     return "simple"
 
 
+# Politiques comparées dans `eval/results/router.md`.
+POLICIES = ("heuristic", "ml", "ml+heuristic")
+# Le classifieur seul classe mal les vraies questions (50 % d'exactitude) : on
+# le complète par l'heuristique (72 %). Voir docs/JOURNAL.md, itération 20.
+DEFAULT_POLICY = "ml+heuristic"
+
+
+def route_complexity(
+    question: str, policy: str, classifier, companies: CompanyAliases | None = None
+) -> str:
+    """Complexité selon une politique ; le classifieur doit être chargé sauf pour "heuristic"."""
+    if policy == "heuristic":
+        return heuristic_complexity(question, companies)
+    ml = "complex" if classifier.predict([question])[0] == "complex" else "simple"
+    if policy == "ml":
+        return ml
+    if policy == "ml+heuristic":
+        return "complex" if "complex" in (ml, heuristic_complexity(question, companies)) else ml
+    raise ValueError(f"politique inconnue : {policy}")
+
+
 def estimate_complexity(question: str, classifier=None, use_ml: bool = True) -> tuple[str, str]:
     """Retourne (complexité, méthode)."""
     settings = get_settings()
+    companies = CompanyAliases(settings.aliases_path)
     if use_ml and classifier is None:
         classifier = load_classifier(settings.router_model_path)
     if use_ml and classifier is not None:
-        prediction = classifier.predict([question])[0]
-        return ("complex" if prediction == "complex" else "simple"), "ml"
-    return heuristic_complexity(question, CompanyAliases(settings.aliases_path)), "heuristic"
+        return route_complexity(question, DEFAULT_POLICY, classifier, companies), DEFAULT_POLICY
+    return heuristic_complexity(question, companies), "heuristic"
 
 
 def estimate_tokens(text: str) -> int:
@@ -102,11 +124,10 @@ def route_question(
     question: str, force_local: bool = False, use_ml: bool = True
 ) -> RoutingDecision:
     complexity, method = estimate_complexity(question, use_ml=use_ml)
-    method_label = (
-        "classifieur ML (TF-IDF + régression logistique)"
-        if method == "ml"
-        else "heuristique par mots-clés (classifieur absent)"
-    )
+    method_label = {
+        "ml": "classifieur ML (TF-IDF + régression logistique)",
+        "ml+heuristic": "classifieur ML complété par l'heuristique",
+    }.get(method, "heuristique par mots-clés (classifieur absent)")
     is_cloud = complexity == "complex"
     if is_cloud and force_local:
         return RoutingDecision(

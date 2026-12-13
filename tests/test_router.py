@@ -28,3 +28,31 @@ def test_missing_classifier_file_falls_back_to_heuristic():
 def test_cost_is_zero_locally():
     assert estimate_cost(False, 10_000, 1_000) == 0.0
     assert estimate_cost(True, 1000, 1000) == 0.00075
+
+
+class _Fake:
+    def __init__(self, label):
+        self.label = label
+
+    def predict(self, questions):
+        return [self.label for _ in questions]
+
+
+def test_policies_combine_classifier_and_heuristic():
+    from rag10k.routing.router import route_complexity
+
+    comparison = "Is NVIDIA more profitable than Meta?"  # 2 entreprises
+    fact = "What was Apple's revenue in 2025?"
+    assert route_complexity(comparison, "ml", _Fake("simple")) == "simple"
+    assert route_complexity(comparison, "heuristic", None) == "complex"
+    assert route_complexity(comparison, "ml+heuristic", _Fake("simple")) == "complex"
+    assert route_complexity(fact, "ml+heuristic", _Fake("simple")) == "simple"
+    assert route_complexity(fact, "ml+heuristic", _Fake("complex")) == "complex"
+
+
+def test_router_eval_score_counts_errors_and_cost():
+    from rag10k.evaluation.router_eval import score
+
+    m = score(["simple", "complex", "complex"], ["complex", "simple", "complex"], 0.001)
+    assert m["complex_sent_local"] == 1 and m["simple_sent_cloud"] == 1
+    assert m["cost_per_1000_usd"] == round(1000 * 2 / 3 * 0.001, 4)

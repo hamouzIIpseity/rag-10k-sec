@@ -124,6 +124,12 @@ def _eval_answers(args) -> None:
     print(f"-> {a.write_results(results, args.name or f'answers_{args.split}')}")
 
 
+def _eval_router(args) -> None:
+    from rag10k.evaluation.router_eval import run_router_eval, write_results
+
+    print(f"-> {write_results(run_router_eval())}")
+
+
 def _eval_ragas(args) -> None:
     from rag10k.evaluation.ragas_eval import main
 
@@ -202,6 +208,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--systems",
         help="variantes de retrieval à évaluer, ou `agent` (défaut : origine et corrigée)",
     )
+    e = eval_sub.add_parser("router", help="routeur sur 40 questions réalistes, sans LLM")
+    e.set_defaults(func=_eval_router)
     e = eval_sub.add_parser("ragas", help="ancienne évaluation Ragas (juge Llama 3, peu fiable)")
     e.set_defaults(func=_eval_ragas)
 
