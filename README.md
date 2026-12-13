@@ -4,6 +4,16 @@
 > US tech companies. Retrieval is hybrid (dense vectors in Qdrant + BM25, fused with RRF, then a
 > cross-encoder reranker) and a small classifier routes each question to a local or a cloud LLM.
 
+**Résultats clés** (split test, [`eval/results/`](eval/results/)) :
+
+- **Retrieval** : le bon chunk est dans les 5 premiers pour 73,5 % des 49
+  questions (hit@5 0,735), contre 71,4 % pour le pipeline d'origine.
+- **Réponses chiffrées** : le RAG avec Llama 3 8B en local donne le bon
+  montant dans 63 % des 38 questions, 89 % quand le bon chunk est dans le
+  contexte ; l'agent SQL sur les faits XBRL monte à 100 %.
+- **Routage** : classifieur + heuristique, 72 % de décisions justes sur 40
+  questions écrites à la main, pour 52 % du coût d'un « tout au cloud ».
+
 On pose une question en langage naturel sur les rapports annuels d'Apple,
 Microsoft, NVIDIA, Amazon, Tesla, Alphabet et Meta, et on obtient une réponse
 qui cite ses sources. Tout tourne en local et gratuitement (Llama 3 via
@@ -30,6 +40,12 @@ flowchart LR
     R -->|simple| L[Llama 3 local]
     R -->|complexe| O[Modèle cloud<br/>ou local en secours]
     L & O --> S[Réponse + sources]
+    X[XBRL SEC] -->|facts-db| K[(DuckDB<br/>facts)]
+    Q -->|option agent| T{Agent<br/>Llama 3}
+    T -->|chiffre : SQL validé| K
+    T -->|texte ou repli| G
+    K --> S
+    API[API FastAPI<br/>POST /ask] --> Q
 ```
 
 1. **Téléchargement.** Le dernier 10-K de chaque entreprise est récupéré sur
@@ -170,8 +186,10 @@ l'arrondi près ("$416.2 billion" pour 416 161 M$ compte juste).
 Ce qu'on en retient :
 
 - **Le retrieval est le goulot.** Quand le bon chunk est dans le contexte,
-  Llama 3 donne le bon chiffre presque 9 fois sur 10. Quand il n'y est pas,
-  jamais.
+  Llama 3 donne le bon chiffre presque 9 fois sur 10. Quand il n'y est pas :
+  0 % sur test, 21 % sur dev (3 sur 14), grâce à des passages de texte qui
+  donnent le montant arrondi en milliards et ne sont pas marqués comme
+  chunks or.
 - **Le reranker et la reformulation font presque tout le travail.** La
   recherche dense seule ne trouve quasiment aucun chiffre (tableaux mal
   représentés par les embeddings). Le reranker fait passer hit@5 de 0.12 à
@@ -188,7 +206,7 @@ Limites de cette mesure :
 - 49 questions de test : une question pèse 2 points. Les écarts de moins
   de 5 points ne sont pas significatifs.
 - Certaines erreurs viennent d'une question ambiguë plutôt que du modèle.
-  Sur les 7 réponses fausses du pipeline corrigé, 3 portent sur les rachats
+  Sur les 7 réponses fausses du pipeline corrigé, 4 portent sur les rachats
   d'actions : le modèle cite un autre montant de rachat bien présent dans le
   10-K (tableau des capitaux propres ou commentaire de la direction), alors
   que l'XBRL retient le montant payé. Une autre donne le résultat net de
@@ -204,7 +222,8 @@ Limites de cette mesure :
 `uv run rag10k ask --agent "..."` : Llama 3 choisit entre deux outils. Pour
 un chiffre, il écrit une requête SQL sur une table DuckDB des faits XBRL du
 10-K (`uv run rag10k facts-db` la construit) ; pour le reste, le RAG. La
-requête est validée (un seul SELECT, lecture seule, 20 lignes max) ; si elle
+requête est validée par le parseur de DuckDB (un seul SELECT sur `facts`,
+sans fonction de table ; lecture seule, mémoire limitée, 20 lignes max) ; si elle
 échoue ou ne renvoie rien, l'agent passe au RAG. Fichiers :
 [`eval/results/agent_test.md`](eval/results/agent_test.md) et
 [`agent_dev.md`](eval/results/agent_dev.md).
@@ -289,6 +308,11 @@ curl -s localhost:8000/ask -H 'content-type: application/json' \
   -d '{"question": "What was Apple'"'"'s net income in fiscal 2024?", "agent": true}'
 ```
 
+```powershell
+$body = @{ question = "What was Apple's net income in fiscal 2024?"; agent = $true } | ConvertTo-Json
+Invoke-RestMethod -Uri http://localhost:8000/ask -Method Post -ContentType 'application/json' -Body $body
+```
+
 ## Intégration continue
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) lance, à chaque push :
@@ -299,17 +323,22 @@ LLM et n'a besoin d'aucun secret :
   du pipeline corrigé sur le split test, avec les reformulations en cache.
   **Seuil : hit@5 ≥ 0,70.** La valeur actuelle est 0,735 (36 questions sur
   49) : le seuil tolère une question perdue, pas deux ;
-- il recalcule les tableaux de réponses et de l'agent depuis les caches de
-  Llama 3 (`eval/cache/`) et échoue s'ils diffèrent des résultats publiés.
-  Si un changement de retrieval modifie le contexte envoyé au LLM, la réponse
-  n'est plus en cache : le job échoue, et il faut relancer l'évaluation avec
-  Ollama avant de publier de nouveaux chiffres.
+- il vérifie que chaque réponse publiée (`eval/results/*_test.json`) vient
+  des caches de Llama 3 (`eval/cache/`), la renote contre la valeur XBRL et
+  recalcule chaque tableau. Il ne rejoue pas le retrieval des réponses : une
+  égalité de score entre deux chunks ne peut pas déclencher d'appel à Ollama.
+  Publier de nouveaux chiffres demande toujours de relancer l'évaluation
+  avec Ollama.
 
-Durée mesurée en local, CPU seul : 12 min sur 24 cœurs avec un Qdrant vide
-(dont environ 3 min d'indexation). Presque tout le temps va au reranker
-(environ 10 s par question sur 4 cœurs). Sur un runner GitHub à 4 cœurs, il
-faut compter environ 30 min : c'est une estimation, ce workflow n'a encore
-jamais tourné sur GitHub.
+Le job installe torch en version CPU (`.github/scripts/install-cpu.sh`) :
+le lockfile garde la version CUDA pour le poste local (`uv sync --locked`).
+Seule la collection Qdrant du pipeline corrigé est indexée.
+
+Durée mesurée en local, toutes les étapes du job (torch CPU, 24 cœurs, Qdrant
+et cache Hugging Face vides) : 4 min 48 s, dont 4 min 37 s pour le garde-fou
+(indexation comprise). Presque tout le temps va au reranker. Sur un runner
+GitHub à 4 cœurs, il faut compter nettement plus : c'est une estimation, ce
+workflow n'a encore jamais tourné sur GitHub.
 
 ## Limites connues
 
