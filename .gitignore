@@ -1,16 +1,23 @@
-# 1. Local Environments 
+# Environnements et outils
+.venv/
 .conda/
-
-# 2. Local IDE Settings 
 .vscode/
-
-# 3. Data files 
-data/
-
-# 4. Python runtime artifacts
+.idea/
 __pycache__/
 *.pyc
+.pytest_cache/
+.ruff_cache/
 
+# Secrets
 .env
 *.key
-src/.streamlit/secrets.toml
+.streamlit/secrets.toml
+**/.streamlit/secrets.toml
+
+# Données : téléchargées ou générées par le pipeline (`rag10k download`, `parse`, `chunk`)
+data/*
+# ... sauf les petits fichiers utiles pour reproduire
+!data/company_aliases.json
+!data/routing/
+data/routing/*
+!data/routing/questions_dataset.csv

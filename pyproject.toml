@@ -1,0 +1,53 @@
+[project]
+name = "rag10k"
+version = "0.1.0"
+description = "RAG hybride sur les rapports annuels 10-K de la SEC, avec routage local/cloud des questions."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "beautifulsoup4",
+    "joblib",
+    "langchain-text-splitters",
+    "nltk",
+    "ollama",
+    "openai",
+    "pandas",
+    "python-dotenv",
+    "qdrant-client",
+    "rank-bm25",
+    "requests",
+    "scikit-learn",
+    "sentence-transformers",
+    "streamlit",
+    "torch",
+    "unstructured",
+    # Évaluation Ragas (commande `rag10k eval` et bouton de l'interface)
+    "langchain-huggingface",
+    "langchain-ollama",
+    "ragas",
+]
+
+[project.optional-dependencies]
+# Ajout de fichiers PDF/DOCX depuis l'interface (le HTML et le TXT marchent sans).
+docs = ["unstructured[pdf,docx]"]
+
+[project.scripts]
+rag10k = "rag10k.cli:main"
+
+[dependency-groups]
+dev = ["pytest", "ruff"]
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
