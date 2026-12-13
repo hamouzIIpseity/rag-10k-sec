@@ -203,6 +203,7 @@ class AgentResult:
     rows: list[tuple] = field(default_factory=list)
     fallback: str | None = None  # raison du repli sur le RAG
     context_ids: list[str] = field(default_factory=list)
+    sources: list[dict] = field(default_factory=list)  # sources du RAG, s'il a répondu
 
 
 class Agent:
@@ -278,5 +279,6 @@ class Agent:
             choice,
             choice.query,
             fallback=fallback,
-            context_ids=out.get("context_ids", []),
+            context_ids=out.get("context_ids") or [s["chunk_id"] for s in out.get("sources", [])],
+            sources=out.get("sources", []),
         )

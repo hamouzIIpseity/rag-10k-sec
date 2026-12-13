@@ -67,22 +67,27 @@ def ask_rag(question: str, local_only: bool) -> dict:
     }
 
 
-def ask_agent(question: str) -> dict:
-    from rag10k.config import get_settings
+@lru_cache(maxsize=1)
+def _agent():
+    """Un seul agent (et une seule connexion DuckDB) pour toutes les requêtes."""
     from rag10k.generation.agent import Agent
     from rag10k.generation.llm import ollama_chat
 
     pipeline = _pipeline()
-    agent = Agent(
+    return Agent(
         lambda messages: ollama_chat(messages, options={"temperature": 0}),
         lambda q: pipeline.answer(q, force_local=True),
     )
-    res = agent.answer(question)
-    sources = [{"chunk_id": cid} for cid in res.context_ids]
+
+
+def ask_agent(question: str) -> dict:
+    from rag10k.config import get_settings
+
+    res = _agent().answer(question)
     return {
         "question": question,
         "answer": res.answer,
-        "sources": sources,
+        "sources": res.sources,
         "routing": {
             "model_name": get_settings().ollama_model,
             "is_cloud": False,
