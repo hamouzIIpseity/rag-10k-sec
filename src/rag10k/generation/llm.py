@@ -43,22 +43,28 @@ def call_cloud(
     settings: Settings | None = None,
     client: openai.OpenAI | None = None,
     local=call_local,
-) -> str:
-    """Appelle le modèle cloud, ou le modèle local en secours (avec une note)."""
+) -> tuple[str, bool]:
+    """Appelle le modèle cloud, ou le modèle local en secours (avec une note).
+
+    Renvoie `(réponse, cloud_utilisé)` : `False` quand le modèle local a répondu.
+    """
     settings = settings or get_settings()
     if client is None and not settings.openai_api_key:
         answer = local(system_prompt, user_prompt, settings=settings)
-        return f"[Note: OPENAI_API_KEY absente, réponse générée en local à la place]\n\n{answer}"
+        return (
+            f"[Note: OPENAI_API_KEY absente, réponse générée en local à la place]\n\n{answer}",
+            False,
+        )
 
     try:
         client = client or openai.OpenAI(api_key=settings.openai_api_key)
         response = client.chat.completions.create(
             model=settings.openai_model, messages=_messages(system_prompt, user_prompt)
         )
-        return response.choices[0].message.content
+        return response.choices[0].message.content, True
     except openai.APIError as error:
         answer = local(system_prompt, user_prompt, settings=settings)
         return (
             f"[Note: appel cloud impossible ({_error_code(error)}), "
             f"réponse générée en local à la place]\n\n{answer}"
-        )
+        ), False

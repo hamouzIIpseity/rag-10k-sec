@@ -1,8 +1,10 @@
 """Pipeline complet : retrieval hybride -> routage -> génération sourcée."""
 
+from dataclasses import replace
+
 from rag10k.config import Settings, get_settings
 from rag10k.generation.llm import call_cloud, call_local
-from rag10k.routing.router import estimate_cost, estimate_tokens, route_question
+from rag10k.routing.router import LOCAL_MODEL_NAME, estimate_cost, estimate_tokens, route_question
 
 SYSTEM_PROMPT = """Tu es un assistant qui répond à des questions sur des \
 rapports financiers (10-K) d'entreprises cotées, en te basant UNIQUEMENT sur \
@@ -51,7 +53,9 @@ class RAGPipeline:
 
         routing = route_question(question, force_local=force_local)
         if routing.is_cloud:
-            answer = call_cloud(SYSTEM_PROMPT, user_prompt, settings=self.settings)
+            answer, used_cloud = call_cloud(SYSTEM_PROMPT, user_prompt, settings=self.settings)
+            if not used_cloud:  # repli sur le modèle local : gratuit, et affiché comme tel
+                routing = replace(routing, is_cloud=False, model_name=LOCAL_MODEL_NAME)
         else:
             answer = call_local(SYSTEM_PROMPT, user_prompt, settings=self.settings)
 
