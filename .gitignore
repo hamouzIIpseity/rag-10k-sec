@@ -18,6 +18,10 @@ __pycache__/
 data/*
 # ... sauf les petits fichiers utiles pour reproduire
 !data/company_aliases.json
+!data/facts.duckdb
+!data/chunks/
+data/chunks/*
+!data/chunks/all_chunks.jsonl
 !data/routing/
 data/routing/*
 !data/routing/questions_dataset.csv
