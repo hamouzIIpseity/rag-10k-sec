@@ -10,7 +10,7 @@ qui cite ses sources. Tout tourne en local et gratuitement (Llama 3 via
 Ollama) ; un modèle cloud n'est utilisé que pour les questions jugées
 complexes, si une clé OpenAI est fournie.
 
-**Point fort : [14 itérations documentées](docs/JOURNAL.md)** — les bugs, les
+**Point fort : [les itérations documentées](docs/JOURNAL.md)** — les bugs, les
 fausses pistes et les corrections, dans l'ordre réel.
 
 ## Comment ça marche
@@ -109,9 +109,87 @@ tourne en local. Pour ajouter des PDF ou DOCX depuis l'interface :
 
 ## Résultats
 
-> **TODO (phase B).** Aucun chiffre pour l'instant. Un jeu d'évaluation vérifié
-> et une ablation du retrieval (dense seul, BM25 seul, hybride, avec et sans
-> reranker) viendront remplir cette section.
+Tous les chiffres ci-dessous viennent du split **test**, jamais utilisé pour
+régler le pipeline. Fichiers sources : [`eval/results/retrieval_test.md`](eval/results/retrieval_test.md)
+et [`eval/results/answers_test.md`](eval/results/answers_test.md) (les mêmes
+tableaux sur dev sont à côté).
+
+**Le jeu d'évaluation** ([`eval/questions.jsonl`](eval/questions.jsonl)) compte
+102 questions en anglais : 53 en dev, 49 en test, réparties par entreprise et
+par type.
+
+- **77 questions chiffrées** (chiffre d'affaires, résultat net, R&D, BPA,
+  trésorerie...). La bonne réponse vient des données XBRL que l'entreprise
+  dépose avec son 10-K (API `companyfacts` de la SEC), pas d'un LLM. Les
+  chunks qui contiennent la réponse sont ceux où la valeur apparaît, au
+  format du 10-K ("416,161"), à côté du nom du poste. Aucune question n'a
+  été retirée : chaque valeur a été retrouvée dans au moins un chunk.
+- **25 questions texte** (segments, effectifs, risques, activité), écrites à
+  la main. Chaque chunk qui contient la réponse a été relu.
+
+**Retrieval, étage par étage** (49 questions de test ; hit@5 : la réponse est
+dans les 5 chunks donnés au LLM). Aucun LLM juge : on compare aux chunks
+attendus.
+
+| Pipeline | hit@1 | hit@5 | hit@10 | MRR@10 | hit@5 chiffrées | hit@5 texte |
+|---|---|---|---|---|---|---|
+| Dense seul | 0.06 | 0.08 | 0.08 | 0.07 | 0.03 | 0.27 |
+| BM25 seul | 0.14 | 0.18 | 0.31 | 0.17 | 0.08 | 0.55 |
+| Hybride (dense + BM25, RRF) | 0.08 | 0.14 | 0.20 | 0.11 | 0.05 | 0.45 |
+| + filtre entreprise | 0.06 | 0.12 | 0.22 | 0.10 | 0.03 | 0.45 |
+| + reranker | 0.24 | 0.51 | 0.61 | 0.35 | 0.39 | 0.91 |
+| + reformulation (pipeline d'origine) | 0.37 | 0.71 | 0.84 | 0.52 | 0.68 | 0.82 |
+| + correction des préfixes d'embedding | 0.39 | 0.73 | 0.86 | 0.53 | 0.71 | 0.82 |
+
+**Réponses de bout en bout** (38 questions chiffrées de test, Llama 3 8B en
+local). Une réponse est juste si son montant est la valeur XBRL, à
+l'arrondi près ("$416.2 billion" pour 416 161 M$ compte juste).
+
+| Pipeline | Juste | Faux | Sans réponse | Bon chunk dans le contexte | Juste si bon chunk présent |
+|---|---|---|---|---|---|
+| D'origine | 61 % | 21 % | 18 % | 68 % | 88 % |
+| Préfixes corrigés | 63 % | 18 % | 18 % | 71 % | 89 % |
+
+Ce qu'on en retient :
+
+- **Le retrieval est le goulot.** Quand le bon chunk est dans le contexte,
+  Llama 3 donne le bon chiffre presque 9 fois sur 10. Quand il n'y est pas,
+  jamais.
+- **Le reranker et la reformulation font presque tout le travail.** La
+  recherche dense seule ne trouve quasiment aucun chiffre (tableaux mal
+  représentés par les embeddings). Le reranker fait passer hit@5 de 0.12 à
+  0.51, la reformulation de 0.51 à 0.71.
+- **La reformulation aide surtout en élargissant le pool de candidats.**
+  Sans elle, mais avec 40 candidats dense + 40 BM25 au lieu de 20 + 20, on
+  obtient le même hit@5 (0.71), sans appel au LLM.
+- **Le bon chunk est souvent récupéré puis mal classé.** Il est parmi les
+  candidats 94 % du temps, mais dans les 5 premiers 73 % du temps : le
+  reranker classe mal les tableaux.
+
+Limites de cette mesure :
+
+- 49 questions de test : une question pèse 2 points. Les écarts de moins
+  de 5 points ne sont pas significatifs.
+- Certaines erreurs viennent d'une question ambiguë plutôt que du modèle.
+  Sur les 7 réponses fausses du pipeline corrigé, 3 portent sur les rachats
+  d'actions : le modèle cite un autre montant de rachat bien présent dans le
+  10-K (tableau des capitaux propres ou commentaire de la direction), alors
+  que l'XBRL retient le montant payé. Une autre donne le résultat net de
+  Tesla avant intérêts minoritaires (7 153 M$ au lieu de 7 091 M$).
+- La note automatique lit le premier montant de la réponse, ou celui de sa
+  phrase de conclusion. Elle a été vérifiée à la main sur toutes les
+  réponses fausses.
+- Les questions texte ne sont pas notées de bout en bout : il faudrait un
+  juge fiable, ce que Llama 3 n'est pas (voir le [journal](docs/JOURNAL.md)).
+
+Pour reproduire (Qdrant lancé ; Ollama n'est nécessaire que si le cache
+`eval/cache/` ne couvre pas la question) :
+
+```bash
+uv run rag10k eval build                 # reconstruit eval/questions.jsonl (SEC_USER_AGENT requis)
+uv run rag10k eval retrieval --split test
+uv run rag10k eval answers --split test
+```
 
 ## Limites connues
 
@@ -122,6 +200,7 @@ tourne en local. Pour ajouter des PDF ou DOCX depuis l'interface :
 - Le vocabulaire varie selon l'entreprise ("net sales" chez Apple, "revenue"
   chez NVIDIA). La reformulation aide, sans tout résoudre.
 - Le juge Ragas (Llama 3 local) détecte mal les hallucinations chiffrées.
+  L'évaluation ci-dessus n'utilise donc aucun LLM juge.
 - Le classifieur du routeur est entraîné sur des questions générées par
   Llama 3, pas sur de vraies questions d'utilisateurs.
 - Sans clé OpenAI, le coût affiché est une estimation, pas un coût réel.
@@ -143,12 +222,13 @@ Le détail de chaque limite, et comment elle a été trouvée, est dans le
 │   ├── retrieval/          # BM25, fusion RRF, recherche hybride + reranking
 │   ├── routing/            # routeur local/cloud et son entraînement
 │   ├── generation/         # appels LLM et pipeline de réponse
-│   ├── evaluation/         # évaluation Ragas
+│   ├── evaluation/         # jeu d'éval (XBRL), ablation du retrieval, notation des réponses
 │   └── app/                # interface Streamlit
+├── eval/                   # questions, cache des appels LLM, résultats
 ├── tests/                  # tests pytest (sans réseau, Ollama ni Qdrant)
 ├── data/                   # données (ignorées par git, sauf alias et questions du routeur)
 ├── docs/
-│   ├── JOURNAL.md          # 14 itérations : bugs, hypothèses, corrections
+│   ├── JOURNAL.md          # les itérations : bugs, hypothèses, corrections
 │   └── GLOSSAIRE.md        # chaque terme technique expliqué
 ├── docker-compose.yml      # Qdrant
 ├── pyproject.toml          # dépendances (gérées par uv)

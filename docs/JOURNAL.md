@@ -184,3 +184,51 @@ le corpus NVDA pour discriminer un tableau précis parmi des dizaines
 d'autres qui les contiennent aussi — le stemming fonctionne correctement,
 mais ne peut pas résoudre à lui seul un problème de généricité lexicale de
 la question.
+
+### Itération 15 — Un jeu d'évaluation vérifié, sans LLM juge
+**Constat** : depuis l'itération 7, aucun chiffre fiable. Le juge Ragas
+donnait 1.0 même sur une hallucination.
+**Fix** : 102 questions (`eval/questions.jsonl`). Les 77 questions chiffrées
+viennent des données XBRL déposées avec chaque 10-K (API `companyfacts` de la
+SEC) : la bonne réponse est celle de l'entreprise, pas celle d'un LLM. Un
+chunk compte comme "bon" s'il contient la valeur au format du 10-K à côté du
+nom du poste. Les 25 questions texte sont écrites et vérifiées à la main.
+Split dev/test fixe ; on règle sur dev, on publie test.
+**Détail** : la SEC a refusé (403) un User-Agent en `@users.noreply.github.com`,
+accepté un domaine `example.org`.
+
+### Itération 16 — Préfixes d'embedding d'un autre modèle
+**Symptôme** : le code ajoutait `query: ` et `passage: ` avant d'encoder,
+convention des modèles E5. Le modèle utilisé est bge-small, qui ne s'en sert
+pas.
+**Mesure (dev)** : sans préfixe, la recherche dense filtrée passe de 0.21 à
+0.34 en hit@10, et de 0.64 à 0.86 en hit@5 sur les questions texte.
+L'instruction propre à bge ne fait pas mieux que rien. Sur le pipeline
+complet, l'effet est faible (hit@5 0.70 → 0.72) : BM25 et le reranker
+portent l'essentiel.
+**Fix** : préfixes vides par défaut. Test : hit@5 0.71 → 0.73.
+
+### Itération 17 — La reformulation aide surtout par le nombre de candidats
+**Hypothèse (phase A)** : la reformulation recopie les entreprises des
+exemples du prompt (NVIDIA, Tesla) et pollue BM25.
+**Vérification** : 0 cas sur 102 reformulations. Hypothèse non retenue,
+prompt inchangé. 4 reformulations sur 102 contiennent du bavardage ("Here is
+the transformed question...") ; les nettoyer ne change aucun score sur dev.
+**Constat** : sans reformulation mais avec 40 + 40 candidats au lieu de
+20 + 20, hit@5 est le même qu'avec (0.71 en test), sans appel LLM. Le bon
+chunk est dans le pool 94 % du temps mais dans les 5 premiers 73 % du temps :
+le reranker reste le goulot (itération 13). Écart de 1 à 2 questions sur
+dev, donc aucun réglage du pool n'a été retenu.
+
+### Itération 18 — Exactitude de bout en bout, et la note elle-même
+**Mesure (test, 38 questions chiffrées)** : 63 % de réponses justes, 18 %
+fausses, 18 % sans réponse. Avec le bon chunk dans le contexte, 89 % de
+justes ; sans lui, 0 %. Les erreurs viennent du retrieval.
+**Bug de la note** : en relisant les réponses, trois défauts du correcteur
+automatique : une réponse qui détaille un calcul puis conclut ("So, ... were
+$308,030") était notée sur son premier montant ; "100.0 | %" recopié d'un
+tableau était pris pour un montant ; "there is no specific revenue figure"
+n'était pas vu comme un refus. Corrigé, 7 verdicts changés, tous vérifiés.
+**Nuance** : 3 des 7 réponses fausses citent un vrai montant de rachat
+d'actions du 10-K, différent du montant payé retenu par l'XBRL. La question
+est ambiguë, pas la réponse.
