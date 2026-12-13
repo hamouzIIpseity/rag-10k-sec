@@ -68,7 +68,37 @@ def _app(args) -> None:
     sys.exit(subprocess.call(command, cwd=PROJECT_ROOT))
 
 
-def _eval(args) -> None:
+def _eval_build(args) -> None:
+    import json
+
+    from rag10k.evaluation.dataset import QUESTIONS_PATH, build
+
+    report = build()
+    summary = {k: v for k, v in report.items() if k != "numeric_dropped"}
+    print(json.dumps(summary, indent=1))
+    print(
+        f"{len(report['numeric_dropped'])} question(s) chiffrée(s) retirée(s) -> {QUESTIONS_PATH}"
+    )
+
+
+def _eval_retrieval(args) -> None:
+    from rag10k.evaluation import retrieval_eval as r
+
+    names = args.variants.split(",") if args.variants else list(r.VARIANTS)
+    results = r.run_variants([r.VARIANTS[n] for n in names], args.split)
+    print(f"-> {r.write_results(results, args.name or f'retrieval_{args.split}')}")
+
+
+def _eval_answers(args) -> None:
+    from rag10k.evaluation import answer_eval as a
+    from rag10k.evaluation.retrieval_eval import BASELINE, BEST
+
+    names = args.systems.split(",") if args.systems else [BASELINE, BEST]
+    results = a.run_answers(names, args.split)
+    print(f"-> {a.write_results(results, args.name or f'answers_{args.split}')}")
+
+
+def _eval_ragas(args) -> None:
     from rag10k.evaluation.ragas_eval import main
 
     main()
@@ -123,8 +153,26 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("app", help="lance l'interface Streamlit")
     p.set_defaults(func=_app)
 
-    p = sub.add_parser("eval", help="évaluation Ragas sur un petit jeu de questions")
-    p.set_defaults(func=_eval)
+    p = sub.add_parser("eval", help="jeu d'évaluation, ablation du retrieval, réponses")
+    eval_sub = p.add_subparsers(dest="eval_command", required=True)
+    e = eval_sub.add_parser("build", help="construit eval/questions.jsonl (faits XBRL de la SEC)")
+    e.set_defaults(func=_eval_build)
+    for name, func, help_text in [
+        ("retrieval", _eval_retrieval, "ablation du retrieval (hit@k, MRR), sans LLM juge"),
+        ("answers", _eval_answers, "exactitude des réponses chiffrées de bout en bout"),
+    ]:
+        e = eval_sub.add_parser(name, help=help_text)
+        e.add_argument("--split", choices=["dev", "test", "all"], default="dev")
+        e.add_argument("--name", help="nom du fichier de résultats (eval/results/<nom>.json)")
+        e.set_defaults(func=func)
+    eval_sub.choices["retrieval"].add_argument(
+        "--variants", help="variantes séparées par des virgules (défaut : toutes)"
+    )
+    eval_sub.choices["answers"].add_argument(
+        "--systems", help="variantes de retrieval à évaluer (défaut : origine et corrigée)"
+    )
+    e = eval_sub.add_parser("ragas", help="ancienne évaluation Ragas (juge Llama 3, peu fiable)")
+    e.set_defaults(func=_eval_ragas)
 
     p = sub.add_parser("router-data", help="génère des questions d'entraînement du routeur")
     p.set_defaults(func=_router_data)

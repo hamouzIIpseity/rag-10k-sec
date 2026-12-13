@@ -48,3 +48,15 @@ def test_cli_passes_unknown_options_to_streamlit_only(monkeypatch):
     with pytest.raises(SystemExit) as exit_info:
         cli.main(["parse", "--server.headless", "true"])
     assert exit_info.value.code == 2  # option inconnue refusée hors de `app`
+
+
+def test_cli_eval_subcommands():
+    import rag10k.cli as cli
+
+    parser = cli.build_parser()
+    args = parser.parse_args(["eval", "retrieval", "--split", "test", "--variants", "dense,bm25"])
+    assert args.func is cli._eval_retrieval
+    assert (args.split, args.variants) == ("test", "dense,bm25")
+    args = parser.parse_args(["eval", "answers"])
+    assert args.func is cli._eval_answers and args.split == "dev"
+    assert parser.parse_args(["eval", "build"]).func is cli._eval_build
