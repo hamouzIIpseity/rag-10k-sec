@@ -1,7 +1,7 @@
 """Point d'entrée en ligne de commande : `uv run rag10k <commande>`.
 
 Les étapes du pipeline, dans l'ordre :
-    download -> parse -> chunk -> index -> ask / app
+    download -> parse -> chunk -> index -> ask / app / api
 
 Chaque étape saute le travail déjà fait ; relancer une commande est sans risque.
 """
@@ -92,6 +92,12 @@ def _app(args) -> None:
     # soit le dossier courant de l'utilisateur.
     command = [sys.executable, "-m", "streamlit", "run", str(app_path), *args.extra]
     sys.exit(subprocess.call(command, cwd=PROJECT_ROOT))
+
+
+def _api(args) -> None:
+    from rag10k.api import serve
+
+    serve(host=args.host, port=args.port)
 
 
 def _eval_build(args) -> None:
@@ -188,6 +194,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("app", help="lance l'interface Streamlit")
     p.set_defaults(func=_app)
+
+    p = sub.add_parser("api", help="lance l'API HTTP (FastAPI)")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8000)
+    p.set_defaults(func=_api)
 
     p = sub.add_parser("eval", help="jeu d'évaluation, ablation du retrieval, réponses")
     eval_sub = p.add_subparsers(dest="eval_command", required=True)

@@ -581,6 +581,24 @@ wheels = [
 ]
 
 [[package]]
+name = "fastapi"
+version = "0.168.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "annotated-doc" },
+    { name = "anyio" },
+    { name = "opentelemetry-api" },
+    { name = "pydantic" },
+    { name = "starlette" },
+    { name = "typing-extensions" },
+    { name = "typing-inspection" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/55/bd/f8baf322449c82a5482d7a14255fead0ce1f8466e7c609f905270c8a3f2c/fastapi-0.168.0.tar.gz", hash = "sha256:7f7f382445916c61eea70106ba4929099f661c17caf63f4e1d05e8013ec4e78d", size = 565019, upload-time = "2026-12-11T22:46:17.484Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/cb/0a/9fed16b3e438813648fab616ec85298f2b2293c6dc2fd489a3d31c7186b4/fastapi-0.168.0-py3-none-any.whl", hash = "sha256:9f16e57ab409c564c4e344bc40630150a37777f68166e83cac170ec23617bc98", size = 162023, upload-time = "2026-12-11T22:46:15.92Z" },
+]
+
+[[package]]
 name = "filelock"
 version = "4.5.3"
 source = { registry = "https://pypi.org/simple" }
@@ -2535,6 +2553,7 @@ source = { editable = "." }
 dependencies = [
     { name = "beautifulsoup4" },
     { name = "duckdb" },
+    { name = "fastapi" },
     { name = "joblib" },
     { name = "langchain-huggingface" },
     { name = "langchain-ollama" },
@@ -2553,6 +2572,7 @@ dependencies = [
     { name = "streamlit" },
     { name = "torch" },
     { name = "unstructured" },
+    { name = "uvicorn" },
 ]
 
 [package.optional-dependencies]
@@ -2562,6 +2582,7 @@ docs = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "httpx" },
     { name = "pytest" },
     { name = "ruff" },
 ]
@@ -2570,6 +2591,7 @@ dev = [
 requires-dist = [
     { name = "beautifulsoup4" },
     { name = "duckdb", specifier = ">=2.0.1" },
+    { name = "fastapi", specifier = ">=0.168.0" },
     { name = "joblib" },
     { name = "langchain-huggingface" },
     { name = "langchain-ollama" },
@@ -2589,11 +2611,13 @@ requires-dist = [
     { name = "torch" },
     { name = "unstructured" },
     { name = "unstructured", extras = ["pdf", "docx"], marker = "extra == 'docs'" },
+    { name = "uvicorn", specifier = ">=0.56.0" },
 ]
 provides-extras = ["docs"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "httpx", specifier = ">=0.29.0" },
     { name = "pytest" },
     { name = "ruff" },
 ]
