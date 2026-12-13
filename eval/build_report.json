@@ -1,0 +1,25 @@
+{
+  "seed": 20261213,
+  "questions": 102,
+  "by_type": {
+    "numeric": 77,
+    "text": 25
+  },
+  "by_split": {
+    "dev/numeric": 39,
+    "test/numeric": 38,
+    "test/text": 11,
+    "dev/text": 14
+  },
+  "by_company": {
+    "AAPL": 15,
+    "AMZN": 14,
+    "GOOGL": 14,
+    "META": 15,
+    "MSFT": 14,
+    "NVDA": 15,
+    "TSLA": 15
+  },
+  "numeric_candidates": 77,
+  "numeric_dropped": []
+}
