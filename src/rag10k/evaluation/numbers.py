@@ -34,7 +34,7 @@ _NUMBER = r"\d{1,3}(?:(?:,|[   ])\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?"
 _SCALE = r"(?:thousands?|millions?|milliards?|billions?|trillions?|mn|mm|bn|[kmbt])\b"
 _PATTERN = re.compile(
     r"(?P<pre>[$€]|usd\s*)?\s*\(?(?<![\d.,])(?P<num>" + _NUMBER + r")(?![\d]|-[a-z])\)?"
-    r"(?:\s*(?P<scale>" + _SCALE + r"))?(?P<pct>\s*(?:%|percent|pour\s?cent))?",
+    r"(?:\s*(?P<scale>" + _SCALE + r"))?(?P<pct>\s*\|?\s*(?:%|percent|pour\s?cent))?",
     re.IGNORECASE,
 )
 # Nombres qui ne sont pas des montants : "Item 7", "Extrait 3", "Note 12"...
@@ -162,7 +162,7 @@ REFUSAL = re.compile(
     r"not (?:provided|mentioned|available|found|included|specified|disclosed)"
     r"|(?:does not|doesn't|do not|cannot|can't|unable to) (?:contain|include|provide|find|"
     r"mention|determine|answer|specify|see)"
-    r"|no (?:information|data|mention)"
+    r"|no (?:specific |exact )?(?:information|data|mention|figure|amount)"
     r"|ne (?:contient|mentionne|fournit|précise|donne) pas|pas d'information"
     r"|aucune (?:information|donnée|mention)|n'est pas (?:mentionné|fourni|disponible|indiqué)",
     re.IGNORECASE,
@@ -181,17 +181,34 @@ def grade_numeric(answer: str, gold: float, unit: str) -> Grade:
 
     Le montant retenu est le premier montant de la réponse qui ressemble à
     une somme (symbole $ ou unité écrite), sinon le premier nombre (années,
-    pourcentages, dates et renvois écartés). "unanswered" : aucun montant,
-    ou un refus explicite sans le bon chiffre.
+    pourcentages, dates et renvois écartés). Si la réponse détaille un calcul
+    puis conclut ("So, ... were $308,030"), on lit la conclusion.
+    "unanswered" : aucun montant, ou un refus explicite sans le bon chiffre.
     """
     bare_scale = 1.0 if unit == "USD/shares" else 1e6
+    conclusion = _CONCLUSION.search(answer)
+    if conclusion:
+        found = _grade(answer[conclusion.start() :], gold, unit, bare_scale)
+        if found is not None:
+            return found
+    return _grade(answer, gold, unit, bare_scale) or Grade("unanswered", None, False)
+
+
+# Phrase de conclusion après un détail de calcul.
+_CONCLUSION = re.compile(
+    r"(?:^|[.\n]\s*)(?:so|therefore|thus|in total|in summary|donc|au total|ainsi)\b,?",
+    re.IGNORECASE,
+)
+
+
+def _grade(answer: str, gold: float, unit: str, bare_scale: float) -> Grade | None:
     quantities = extract_quantities(answer, bare_scale=bare_scale)
     if unit == "USD/shares":
         # Un BPA est petit : on écarte les montants en millions/milliards cités à côté.
         quantities = [q for q in quantities if q.scale == 1 and q.value < 1000]
     any_match = any(matches(q, gold) for q in quantities)
     if not quantities:
-        return Grade("unanswered", None, False)
+        return None
     money = [q for q in quantities if q.has_currency or (q.scale != 1 and not q.scale_assumed)]
     first = (money or quantities)[0]
     if matches(first, gold):

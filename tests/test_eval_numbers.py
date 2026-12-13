@@ -102,3 +102,22 @@ def test_unanswered():
     assert grade_numeric(no_number, APPLE_SALES, "USD").status == "unanswered"
     refusal = "The provided context does not include 2025 figures; it only shows $391,035 million."
     assert grade_numeric(refusal, APPLE_SALES, "USD").status == "unanswered"
+
+
+def test_grade_reads_the_conclusion_after_a_breakdown():
+    answer = (
+        "In the table we see:\nTotal current liabilities: $176,392\n"
+        "Total non-current liabilities: $131,638\n\n"
+        "So, Apple's total liabilities at the end of fiscal 2024 were $308,030."
+    )
+    assert grade_numeric(answer, 308_030e6, "USD").status == "correct"
+
+
+def test_table_percentages_and_vague_refusals_are_not_answers():
+    answer = (
+        "There is no specific revenue figure mentioned. The table shows "
+        '"Revenue | 100.0 | % | 100.0 | %".'
+    )
+    grade = grade_numeric(answer, 215_938e6, "USD")
+    assert grade.status == "unanswered"
+    assert grade.predicted is None
