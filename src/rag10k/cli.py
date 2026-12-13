@@ -37,6 +37,8 @@ def _index(args) -> None:
 
 
 def _ask(args) -> None:
+    if args.agent:
+        return _ask_agent(args)
     from rag10k.generation.pipeline import RAGPipeline
 
     result = RAGPipeline().answer(
@@ -56,6 +58,30 @@ def _ask(args) -> None:
         print(
             f"  [{i}] {src['ticker']} | {src['type']} | {src['section'][:60]} | {src['chunk_id']}"
         )
+
+
+def _ask_agent(args) -> None:
+    from rag10k.generation.agent import Agent
+    from rag10k.generation.llm import ollama_chat
+    from rag10k.generation.pipeline import RAGPipeline
+
+    pipeline = RAGPipeline()
+    agent = Agent(
+        lambda messages: ollama_chat(messages, options={"temperature": 0}),
+        lambda q: pipeline.answer(q, top_k=args.top_k, force_local=True),
+    )
+    result = agent.answer(args.question)
+    print(f"\nQUESTION : {args.question}")
+    print(f"OUTIL : {result.tool}" + (f" (repli : {result.fallback})" if result.fallback else ""))
+    if result.query:
+        print(f"SQL : {result.query}")
+    print(f"\nRÉPONSE :\n{result.answer}")
+
+
+def _facts_db(args) -> None:
+    from rag10k.ingestion.xbrl import build_facts_db
+
+    build_facts_db()
 
 
 def _app(args) -> None:
@@ -148,7 +174,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--top-k", type=int, default=None, help="nombre de chunks de contexte")
     p.add_argument("--local", action="store_true", help="force le modèle local")
     p.add_argument("--no-rewrite", action="store_true", help="sans reformulation de la question")
+    p.add_argument("--agent", action="store_true", help="agent : SQL sur les faits XBRL, RAG sinon")
     p.set_defaults(func=_ask)
+
+    p = sub.add_parser("facts-db", help="construit data/facts.duckdb (faits XBRL des 10-K)")
+    p.set_defaults(func=_facts_db)
 
     p = sub.add_parser("app", help="lance l'interface Streamlit")
     p.set_defaults(func=_app)
@@ -169,7 +199,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--variants", help="variantes séparées par des virgules (défaut : toutes)"
     )
     eval_sub.choices["answers"].add_argument(
-        "--systems", help="variantes de retrieval à évaluer (défaut : origine et corrigée)"
+        "--systems",
+        help="variantes de retrieval à évaluer, ou `agent` (défaut : origine et corrigée)",
     )
     e = eval_sub.add_parser("ragas", help="ancienne évaluation Ragas (juge Llama 3, peu fiable)")
     e.set_defaults(func=_eval_ragas)

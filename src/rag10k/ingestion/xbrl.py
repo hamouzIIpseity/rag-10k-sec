@@ -86,3 +86,69 @@ def load_filing_facts(ticker: str, filed: str, settings: Settings | None = None)
     settings = settings or get_settings()
     data = json.loads(fetch_companyfacts(ticker, settings).read_text(encoding="utf-8"))
     return filing_facts(data, filed)
+
+
+FACTS_COLUMNS = (
+    "ticker, concept, label, fiscal_year, period_start, period_end, value, unit, form, filed"
+)
+
+
+def facts_db_path(settings: Settings) -> Path:
+    return settings.data_dir / "facts.duckdb"
+
+
+def facts_rows(ticker: str, companyfacts: dict, filed: str) -> list[tuple]:
+    """Lignes de la table `facts` pour le 10-K déposé à `filed`.
+
+    On garde les flux annuels et les soldes de bilan, pas les trimestres.
+    L'exercice porte le nom de l'année de clôture, comme dans les questions.
+    """
+    labels = {c: b.get("label") or c for c, b in companyfacts["facts"].get("us-gaap", {}).items()}
+    seen, rows = set(), []
+    for f in filing_facts(companyfacts, filed):
+        if f.start is not None and not f.is_annual:
+            continue
+        key = (f.concept, f.unit, f.start, f.end)
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append(
+            (
+                ticker,
+                f.concept,
+                labels[f.concept],
+                f.end.year,
+                f.start,
+                f.end,
+                f.value,
+                f.unit,
+                "10-K",
+                filed,
+            )
+        )
+    return rows
+
+
+def build_facts_db(settings: Settings | None = None) -> Path:
+    """Construit `data/facts.duckdb` : une table `facts`, une ligne par chiffre XBRL."""
+    import duckdb
+
+    from rag10k.evaluation.dataset import filed_dates
+
+    settings = settings or get_settings()
+    rows = []
+    for ticker, filed in filed_dates(settings).items():
+        data = json.loads(fetch_companyfacts(ticker, settings).read_text(encoding="utf-8"))
+        rows += facts_rows(ticker, data, filed)
+    path = facts_db_path(settings)
+    path.unlink(missing_ok=True)
+    con = duckdb.connect(str(path))
+    con.execute(
+        "CREATE TABLE facts (ticker VARCHAR, concept VARCHAR, label VARCHAR, fiscal_year INTEGER,"
+        " period_start DATE, period_end DATE, value DOUBLE, unit VARCHAR, form VARCHAR,"
+        " filed VARCHAR)"
+    )
+    con.executemany(f"INSERT INTO facts ({FACTS_COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?)", rows)
+    con.close()
+    print(f"{len(rows)} faits -> {path}")
+    return path

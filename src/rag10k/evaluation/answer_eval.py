@@ -30,6 +30,7 @@ from rag10k.evaluation.cache import JsonlCache, cache_key
 from rag10k.evaluation.dataset import EVAL_DIR, load_questions
 from rag10k.evaluation.numbers import grade_numeric
 from rag10k.evaluation.retrieval_eval import (
+    BEST,
     RESULTS_DIR,
     REWRITE_CACHE,
     VARIANTS,
@@ -40,6 +41,8 @@ from rag10k.evaluation.retrieval_eval import (
 from rag10k.generation.pipeline import SYSTEM_PROMPT, build_user_prompt
 
 ANSWER_CACHE = EVAL_DIR / "cache" / "answers.jsonl"
+AGENT_CACHE = EVAL_DIR / "cache" / "agent.jsonl"
+AGENT = "agent"  # nom du système agent SQL + RAG dans `--systems`
 LLM_OPTIONS = {"temperature": 0}
 
 AnswerFn = Callable[[dict], dict]  # question -> {"answer": str, "context_ids": [...], ...}
@@ -91,6 +94,76 @@ class RagSystem:
         }
 
 
+class CachedChat:
+    """Llama 3 à température 0, chaque appel en cache (`eval/cache/agent.jsonl`)."""
+
+    def __init__(self, settings: Settings, cache: JsonlCache):
+        self.settings = settings
+        self.cache = cache
+        self.calls = 0
+
+    def __call__(self, messages: list[dict]) -> str:
+        from ollama import Client
+
+        model = self.settings.ollama_model
+        key = cache_key(model, json.dumps(LLM_OPTIONS), json.dumps(messages, ensure_ascii=False))
+        hit = self.cache.get(key)
+        if hit is None:
+            self.calls += 1
+            response = Client(host=self.settings.ollama_host).chat(
+                model=model, messages=messages, options=LLM_OPTIONS
+            )
+            hit = self.cache.put(
+                key, {"model": model, "messages": messages, "text": response["message"]["content"]}
+            )
+        return hit["text"]
+
+
+class AgentSystem:
+    """L'agent SQL + RAG ; le RAG de repli est la meilleure variante de retrieval."""
+
+    def __init__(self, rag: RagSystem, chat: CachedChat):
+        from rag10k.generation.agent import Agent
+
+        self.rag, self.chat = rag, chat
+        self.agent = Agent(chat, lambda q: rag({"question": q}), rag.settings)
+
+    @property
+    def calls(self) -> int:
+        return self.rag.calls + self.chat.calls
+
+    def __call__(self, question: dict) -> dict:
+        res = self.agent.answer(question["question"])
+        return {
+            "answer": res.answer,
+            "context_ids": res.context_ids,
+            "tool": res.tool,
+            "chosen_tool": res.choice.tool,
+            "query": res.query,
+            "fallback": res.fallback,
+        }
+
+
+def tool_choice_rows(questions: list[dict], agent) -> list[dict]:
+    """Outil choisi pour chaque question : chiffrée -> sql, texte -> rag."""
+    rows = []
+    for q in questions:
+        choice = agent.choose(q["question"])
+        expected = "sql" if q["type"] == "numeric" else "rag"
+        rows.append(
+            {
+                "id": q["id"],
+                "type": q["type"],
+                "category": q["category"],
+                "expected": expected,
+                "chosen": choice.tool,
+                "parse_error": choice.error,
+                "ok": choice.tool == expected,
+            }
+        )
+    return rows
+
+
 def grade_rows(questions: list[dict], answer: AnswerFn) -> list[dict]:
     rows = []
     for q in questions:
@@ -109,6 +182,7 @@ def grade_rows(questions: list[dict], answer: AnswerFn) -> list[dict]:
                 "gold_in_context": bool(context & set(q["gold_chunk_ids"])),
                 "prompt_tokens": out.get("prompt_tokens"),
                 "answer": out["answer"],
+                **{k: out[k] for k in ("tool", "chosen_tool", "query", "fallback") if k in out},
             }
         )
     return rows
@@ -144,14 +218,39 @@ def run_answers(systems: list[str], split: str, settings: Settings | None = None
 
     results = {"split": split, "questions": len(questions), "systems": []}
     for name in systems:
-        variant = VARIANTS[name]
+        variant = VARIANTS[BEST if name == AGENT else name]
         ensure_collection(base, variant)
         system = RagSystem(retriever, variant, base, cache)
+        if name == AGENT:
+            chat = CachedChat(base, JsonlCache(AGENT_CACHE))
+            system = AgentSystem(system, chat)
         rows = grade_rows(questions, system)
         summary = summarize_rows(rows)
-        results["systems"].append(
-            {"name": name, "description": variant.description, "summary": summary, "rows": rows}
-        )
+        entry = {"name": name, "description": variant.description, "summary": summary, "rows": rows}
+        if name == AGENT:
+            entry["description"] = "Agent : SQL sur les faits XBRL, RAG en repli"
+            sql = [r for r in rows if r["tool"] == "sql"]
+            summary["answered_by_sql"] = len(sql) / len(rows) if rows else None
+            summary["correct_when_sql"] = (
+                sum(r["status"] == "correct" for r in sql) / len(sql) if sql else None
+            )
+            summary["fallbacks"] = sum(r["fallback"] is not None for r in rows)
+            choice = tool_choice_rows(load_questions(split=split), system.agent)
+            entry["tool_choice"] = {
+                "summary": {
+                    kind: {
+                        "n": len(sub),
+                        "accuracy": sum(r["ok"] for r in sub) / len(sub) if sub else None,
+                    }
+                    for kind, sub in [
+                        ("all", choice),
+                        ("numeric", [r for r in choice if r["type"] == "numeric"]),
+                        ("text", [r for r in choice if r["type"] == "text"]),
+                    ]
+                },
+                "rows": choice,
+            }
+        results["systems"].append(entry)
         print(
             f"{name:28s} juste {summary['correct']:.2f}  faux {summary['wrong']:.2f}  "
             f"sans réponse {summary['unanswered']:.2f}  (appels LLM : {system.calls})"
@@ -180,11 +279,35 @@ def write_results(results: dict, name: str) -> Path:
     ]
     for s in results["systems"]:
         m = s["summary"]
+        if "tool_choice" in s:  # l'agent répond surtout sans chunks : colonnes sans objet
+            m = {**m, "gold_in_context": None, "correct_when_gold_in_context": None}
+            m["correct_when_gold_missing"] = None
         lines.append(
             f"| {s['description']} | {_pct(m['correct'])} | {_pct(m['wrong'])} | "
             f"{_pct(m['unanswered'])} | {_pct(m['gold_in_context'])} | "
             f"{_pct(m['correct_when_gold_in_context'])} | {_pct(m['correct_when_gold_missing'])} |"
         )
     lines.append("")
+    for s in results["systems"]:
+        if "tool_choice" not in s:
+            continue
+        m, tc = s["summary"], s["tool_choice"]["summary"]
+        lines += [
+            f"Agent : {_pct(m['answered_by_sql'])} des questions chiffrées répondues par SQL, "
+            f"juste dans {_pct(m['correct_when_sql'])} de ces cas ; "
+            f"{m['fallbacks']} repli(s) sur le RAG.",
+            "",
+            "| Choix d'outil | Questions | Bon outil |",
+            "|---|---|---|",
+            *(
+                f"| {label} | {tc[k]['n']} | {_pct(tc[k]['accuracy'])} |"
+                for k, label in [
+                    ("numeric", "Chiffrées (attendu : sql)"),
+                    ("text", "Texte (attendu : rag)"),
+                    ("all", "Toutes"),
+                ]
+            ),
+            "",
+        ]
     (RESULTS_DIR / f"{name}.md").write_text("\n".join(lines), encoding="utf-8")
     return path

@@ -25,6 +25,7 @@ dependencies = [
     "langchain-huggingface",
     "langchain-ollama",
     "ragas",
+    "duckdb>=2.0.1",
 ]
 
 [project.optional-dependencies]
