@@ -48,8 +48,9 @@ flowchart LR
    ses documents. La question est aussi reformulée en mots-clés par Llama 3.
    La recherche dense et BM25 sont fusionnées par RRF, puis un cross-encoder
    reclasse les candidats.
-6. **Routage et réponse.** Un classifieur (TF-IDF + régression logistique)
-   juge la question simple ou complexe. Simple : Llama 3 local. Complexe : le
+6. **Routage et réponse.** Un classifieur (TF-IDF + régression logistique),
+   complété par une heuristique par mots-clés, juge la question simple ou
+   complexe. Simple : Llama 3 local. Complexe : le
    modèle cloud, ou Llama 3 avec une note si la clé manque ou si l'appel
    échoue. La réponse cite l'entreprise et la section de chaque information.
 
@@ -77,6 +78,8 @@ uv run rag10k chunk               # long : un appel à Llama 3 par tableau (--no
 uv run rag10k index
 uv run rag10k train-router
 uv run rag10k ask "What was Apple's total net sales in fiscal 2025?"
+uv run rag10k facts-db            # chiffres XBRL dans DuckDB, pour l'agent
+uv run rag10k ask --agent "What was Apple's net income in fiscal 2024?"
 uv run rag10k app                 # interface sur http://localhost:8501
 ```
 
@@ -94,6 +97,8 @@ uv run rag10k chunk
 uv run rag10k index
 uv run rag10k train-router
 uv run rag10k ask "What was Apple's total net sales in fiscal 2025?"
+uv run rag10k facts-db
+uv run rag10k ask --agent "What was Apple's net income in fiscal 2024?"
 uv run rag10k app
 ```
 
@@ -182,6 +187,66 @@ Limites de cette mesure :
 - Les questions texte ne sont pas notées de bout en bout : il faudrait un
   juge fiable, ce que Llama 3 n'est pas (voir le [journal](docs/JOURNAL.md)).
 
+### Agent : SQL pour les chiffres, RAG pour le texte
+
+`uv run rag10k ask --agent "..."` : Llama 3 choisit entre deux outils. Pour
+un chiffre, il écrit une requête SQL sur une table DuckDB des faits XBRL du
+10-K (`uv run rag10k facts-db` la construit) ; pour le reste, le RAG. La
+requête est validée (un seul SELECT, lecture seule, 20 lignes max) ; si elle
+échoue ou ne renvoie rien, l'agent passe au RAG. Fichiers :
+[`eval/results/agent_test.md`](eval/results/agent_test.md) et
+[`agent_dev.md`](eval/results/agent_dev.md).
+
+| Système (38 questions chiffrées de test) | Juste | Faux | Sans réponse |
+|---|---|---|---|
+| RAG (préfixes corrigés) | 63 % | 18 % | 18 % |
+| Agent SQL + RAG | 100 % | 0 % | 0 % |
+
+| Choix d'outil | Dev | Test |
+|---|---|---|
+| Question chiffrée → SQL | 100 % (39) | 100 % (38) |
+| Question texte → RAG | 64 % (14) | 82 % (11) |
+| Toutes | 91 % (53) | 96 % (49) |
+
+À lire avec prudence :
+
+- **La bonne réponse vient aussi de l'XBRL.** Le score de l'agent mesure
+  surtout s'il trouve le bon concept et la bonne année, pas une vérité
+  indépendante. Le prompt liste les principaux concepts XBRL, dont ceux du
+  jeu d'éval. La comparaison avec les 63 % du RAG reste honnête : c'est la
+  même question, posée à deux systèmes qui ont accès aux mêmes chiffres.
+- Sur dev, 97 % : "profit" lu comme résultat opérationnel une fois, et deux
+  replis sur le RAG (concept de capex absent), tous deux justes.
+- Les questions texte mal aiguillées demandent un nombre absent de la table
+  (effectifs, date de fin d'exercice). Le SQL ne trouve rien et le repli sur
+  le RAG répond quand même.
+
+### Routeur : 40 questions réalistes
+
+Le classifieur obtenait 0.97 sur des questions générées par Llama 3. Sur
+40 questions écrites à la main ([`eval/router_questions.jsonl`](eval/router_questions.jsonl) :
+faits simples, comparaisons, tendances, "pourquoi"), voici chaque politique
+([`eval/results/router.md`](eval/results/router.md)). Coût : tarif
+GPT-4o-mini d'un prompt RAG moyen (1 894 tokens d'entrée, 74 de sortie),
+soit 0,33 $ pour 1 000 questions tout au cloud.
+
+| Politique | Exactitude | Complexes gardées en local | Simples envoyées au cloud | Coût vs tout cloud |
+|---|---|---|---|---|
+| Tout au cloud | 60 % | 0 | 16 | 100 % |
+| Heuristique (mots-clés, 2+ entreprises) | 70 % | 11 | 1 | 35 % |
+| Classifieur seul (ancien défaut) | 50 % | 17 | 3 | 25 % |
+| **Classifieur + heuristique (défaut)** | **72 %** | **7** | 4 | 52 % |
+
+- Le classifieur seul fait moins bien que "tout au cloud" : il garde en
+  local 7 comparaisons sur 10. Il est maintenant complété par l'heuristique
+  (complexe si l'un des deux le dit).
+- L'écart avec l'heuristique seule est d'une question : le choix se fait sur
+  les questions complexes gardées en local (7 contre 11), au prix d'un coût
+  plus élevé.
+- Les tendances sur plusieurs années restent mal reconnues par les trois.
+- 40 questions écrites par l'auteur du code, qui connaissait la liste de
+  mots-clés : un ordre de grandeur, pas une mesure fine.
+
 Pour reproduire (Qdrant lancé ; Ollama n'est nécessaire que si le cache
 `eval/cache/` ne couvre pas la question) :
 
@@ -189,6 +254,9 @@ Pour reproduire (Qdrant lancé ; Ollama n'est nécessaire que si le cache
 uv run rag10k eval build                 # reconstruit eval/questions.jsonl (SEC_USER_AGENT requis)
 uv run rag10k eval retrieval --split test
 uv run rag10k eval answers --split test
+uv run rag10k facts-db                   # table DuckDB des faits XBRL
+uv run rag10k eval answers --split test --systems agent --name agent_test
+uv run rag10k eval router                # sans LLM
 ```
 
 ## Limites connues
@@ -202,7 +270,8 @@ uv run rag10k eval answers --split test
 - Le juge Ragas (Llama 3 local) détecte mal les hallucinations chiffrées.
   L'évaluation ci-dessus n'utilise donc aucun LLM juge.
 - Le classifieur du routeur est entraîné sur des questions générées par
-  Llama 3, pas sur de vraies questions d'utilisateurs.
+  Llama 3 : seul, il classe mal les vraies questions (50 %). L'heuristique
+  le complète.
 - Sans clé OpenAI, le coût affiché est une estimation, pas un coût réel.
 
 Le détail de chaque limite, et comment elle a été trouvée, est dans le
@@ -221,8 +290,8 @@ Le détail de chaque limite, et comment elle a été trouvée, est dans le
 │   ├── indexing/           # chunking, résumés de tableaux, indexation Qdrant
 │   ├── retrieval/          # BM25, fusion RRF, recherche hybride + reranking
 │   ├── routing/            # routeur local/cloud et son entraînement
-│   ├── generation/         # appels LLM et pipeline de réponse
-│   ├── evaluation/         # jeu d'éval (XBRL), ablation du retrieval, notation des réponses
+│   ├── generation/         # appels LLM, pipeline de réponse, agent SQL + RAG
+│   ├── evaluation/         # jeu d'éval (XBRL), ablation du retrieval, réponses, routeur
 │   └── app/                # interface Streamlit
 ├── eval/                   # questions, cache des appels LLM, résultats
 ├── tests/                  # tests pytest (sans réseau, Ollama ni Qdrant)

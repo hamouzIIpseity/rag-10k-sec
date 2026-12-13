@@ -232,3 +232,38 @@ n'était pas vu comme un refus. Corrigé, 7 verdicts changés, tous vérifiés.
 **Nuance** : 3 des 7 réponses fausses citent un vrai montant de rachat
 d'actions du 10-K, différent du montant payé retenu par l'XBRL. La question
 est ambiguë, pas la réponse.
+
+### Itération 19 — Un outil SQL pour les chiffres
+**Constat** : en RAG, 63 % des questions chiffrées de test sont justes, et
+les erreurs viennent du retrieval (itération 18).
+**Fix** : les faits XBRL du 10-K indexé dans une table DuckDB (`facts`).
+Llama 3 n'a pas d'appel d'outils natif : il reçoit le schéma et répond en
+JSON `sql` (avec la requête) ou `rag`. Requête validée (un seul SELECT sur
+`facts`), limitée à 20 lignes, connexion en lecture seule ; repli sur le RAG
+si elle échoue ou ne renvoie rien.
+**Mesure** : test 100 % juste (38/38), dev 97 %. Sur dev, une erreur de
+concept ("profit" lu comme `OperatingIncomeLoss`) et deux replis réussis
+(concept de capex absent chez Alphabet et Tesla).
+**Nuance** : la bonne réponse vient aussi de l'XBRL, et le prompt liste les
+concepts utilisés par le jeu d'éval. Le 100 % mesure surtout que le LLM
+trouve le bon concept et la bonne année, pas une vérité indépendante. Les
+questions de rachat d'actions, ambiguës en RAG, deviennent justes par
+construction.
+**Choix d'outil** : chiffrées → `sql` 100 % ; texte → `rag` 64 % (dev) et
+82 % (test). Les erreurs sont toutes "combien d'employés" ou "fin
+d'exercice" : un nombre, mais absent de la table. Le SQL ne trouve rien et
+le repli sur le RAG rattrape. Prompt non retouché.
+
+### Itération 20 — Le routeur sur de vraies questions
+**Symptôme (phase A)** : le classifieur, 0.97 sur son propre split, juge
+"simples" des comparaisons évidentes.
+**Mesure** : 40 questions écrites à la main (`eval/router_questions.jsonl`) :
+16 faits simples, 10 comparaisons, 8 tendances, 6 "pourquoi". Le classifieur
+seul : 50 % d'exactitude, moins que "tout au cloud" (60 %). Il envoie en
+local 7 comparaisons sur 10 et 4 "pourquoi" sur 6. Son jeu d'entraînement,
+généré par Llama 3, ne ressemble pas aux vraies questions.
+**Fix** : complexe si le classifieur ou l'heuristique le dit. 72 %
+d'exactitude, 7 questions complexes gardées en local (17 avant), pour 52 %
+du coût du tout-cloud. L'heuristique seule fait 70 % pour 35 % du coût mais
+garde 11 questions complexes en local. Les tendances restent mal vues par
+les trois ("How has Tesla's net income changed from 2023 to 2025?").
