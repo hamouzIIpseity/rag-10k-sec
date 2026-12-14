@@ -84,8 +84,8 @@ de télécharger les 10-K pour commencer.
 **Linux / macOS**
 
 ```bash
-git clone https://github.com/hamouzIIpseity/Enterprise-Retrieval-Augmented-Generation-RAG-Search-Engine-AI-Agent.git llm-router-rag
-cd llm-router-rag
+git clone https://github.com/hamouzIIpseity/rag-10k-sec.git
+cd rag-10k-sec
 uv sync
 docker compose up -d              # Qdrant sur http://localhost:6333
 uv run rag10k index               # embeddings des chunks versionnés
@@ -99,8 +99,8 @@ uv run rag10k api                 # ou l'API sur http://localhost:8000/docs
 **Windows (PowerShell)**
 
 ```powershell
-git clone https://github.com/hamouzIIpseity/Enterprise-Retrieval-Augmented-Generation-RAG-Search-Engine-AI-Agent.git llm-router-rag
-cd llm-router-rag
+git clone https://github.com/hamouzIIpseity/rag-10k-sec.git
+cd rag-10k-sec
 uv sync
 docker compose up -d
 uv run rag10k index
